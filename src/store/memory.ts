@@ -1,7 +1,9 @@
 // 개발 전용 인메모리 저장소. main.tsx 가 import.meta.env.DEV 일 때만 불러오므로 배포 빌드에는 들어가지 않는다.
 // 주소 예: http://localhost:5199/mymam-wiki/?role=viewer
-import { checkImage, UserError, type Invite, type JoinRequest, type Member, type Page, type Role, type Store, type Version, type Draft } from './types'
+import { PLAIN } from '../design'
+import { checkImage, UserError, type Design, type Invite, type JoinRequest, type Member, type Page, type Role, type Store, type Template, type Version, type Draft } from './types'
 
+import starters from '../../supabase/migrations/0006_templates_and_design.sql?raw'
 import { handle } from '../../supabase/functions/share/handler'
 
 export const DEMO_MARK = 'mymam-wiki-in-memory-demo-store'
@@ -39,6 +41,12 @@ export function createMemoryStore(): Store {
   // ?pending 승인 대기, ?outsider 멤버 아님, ?requests 가입 신청 두 건, ?hidden 홈은 멤버만
   let standing: 'member' | 'pending' | 'outsider' = query.has('pending') ? 'pending' : query.has('outsider') ? 'outsider' : 'member'
   let requests: JoinRequest[] = query.has('requests') ? ['가람', '나래'].map((n, i) => ({ user_id: 'r' + i, email: `r${i}@example.test`, display_name: n, created_at: now() })) : []
+  // 운영에 넣는 시작용 양식을 마이그레이션에서 그대로 읽는다. ?notemplates 는 양식이 없는 위키다.
+  const json = [...starters.matchAll(/\$json\$(.*?)\$json\$/g)].map((m) => JSON.parse(m[1]))
+  let templates: Template[] = query.has('notemplates') ? [] : ['사용 가이드', '정책서'].map((title, i) => ({ ...meta, id: 't' + (i + 1), parent_id: null, position: i + 1, title, icon: ['book', 'policy'][i], props: json[i * 2], content: json[i * 2 + 1] }))
+  let design: Design = { ...PLAIN }
+  const template = (id: string) => templates.find((t) => t.id === id) ?? (() => { throw new UserError('양식을 찾을 수 없어요. 다른 사람이 지웠을 수 있어요.') })()
+  const designer = () => { write(); if (role !== 'owner' && role !== 'designer') throw new UserError('이 작업을 할 권한이 없습니다.') }
   const hidden = new Set<string>(query.has('hidden') ? [pages[0].id] : [])
   const ownerOnly = () => { if (role !== 'owner') throw new UserError('이 작업을 할 권한이 없습니다.') }
   const find = (id: string) => pages.find((p) => p.id === id) ?? (() => { throw new UserError('페이지를 찾을 수 없습니다.') })()
@@ -52,6 +60,9 @@ export function createMemoryStore(): Store {
     get members() { return members },
     mark: DEMO_MARK,
     pages,
+    get templates() { return templates },
+    get design() { return design },
+    setDesign: (d: Partial<Design>) => (design = { ...design, ...d }),
     fail: (on: boolean) => (failing = on),
     remoteEdit(id: string, t = '다른 사람이 쓴 문단') {
       const p = find(id)
@@ -82,6 +93,7 @@ export function createMemoryStore(): Store {
           while (up && !up.trashed_at) up = pages.find((x) => x.id === up!.parent_id)
           return { data: p && !up ? clone(p) : null, error: null }
         },
+        getDesign: async () => clone(design),
         sign: async (paths) => Object.fromEntries(paths.map((x) => [x, blobs.get(x) ?? Object.entries(images).find(([k]) => k.endsWith('/' + x))?.[1] ?? ''])),
       })
       const body = await res.json()
@@ -117,6 +129,24 @@ export function createMemoryStore(): Store {
     },
     versions: async (id) => versions.filter((v) => v.page_id === id),
     async getVersion(id) { const { title, icon, props, content } = versions.find((v) => v.id === id)!; return clone({ title, icon, props, content }) },
+    templates: async () => { if (role === 'viewer') return []; return clone(templates) },
+    async getTemplate(id) { await wait(); return clone(template(id)) },
+    async createTemplate(p) {
+      await wait(); designer()
+      const t: Template = { ...meta, ...p, parent_id: null, title: '', icon: 'file', props: [], content: { type: 'doc', content: [{ type: 'paragraph' }] }, updated_by_name: '나', updated_at: now() }
+      templates.push(t)
+      return clone(t)
+    },
+    async saveTemplate(id, draft, base) {
+      await wait(); designer()
+      const t = template(id)
+      if (t.version !== base) return { ok: false, remote: clone(t) }
+      Object.assign(t, clone(draft), { version: base + 1, updated_by_name: '나', updated_at: now() })
+      return { ok: true, page: clone(t) }
+    },
+    async removeTemplate(id) { await wait(); designer(); templates = templates.filter((t) => t.id !== id) },
+    design: async () => clone(design),
+    async saveDesign(d) { await wait(); designer(); design = clone(d) },
     async uploadImage(f) { checkImage(f); await wait(); write(); const k = crypto.randomUUID() + '.png'; blobs.set(k, URL.createObjectURL(f)); return k },
     async imageUrl(p) {
       const u = blobs.get(p) ?? Object.entries(images).find(([k]) => k.endsWith('/' + p))?.[1]

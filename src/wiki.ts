@@ -1,10 +1,11 @@
 // 화면 전체가 함께 쓰는 상태. 편집기 안의 블록(페이지 링크, 이미지)도 여기서 읽는다.
 import { useSyncExternalStore } from 'react'
 import { Saver } from './saver'
-import { UserError, type JoinRequest, type Member, type PageMeta, type Store } from './store/types'
+import { BASE } from './design'
+import { UserError, type Design, type JoinRequest, type Member, type PageMeta, type Store, type TemplateMeta } from './store/types'
 
-type State = { pages: PageMeta[]; hidden: string[]; requests: JoinRequest[]; me: Member | null; toast: { id: number; text: string } | null }
-let state: State = { pages: [], hidden: [], requests: [], me: null, toast: null }
+type State = { pages: PageMeta[]; hidden: string[]; requests: JoinRequest[]; me: Member | null; toast: { id: number; text: string } | null; templates: TemplateMeta[]; design: Design | null; preview: Design | null; creating: { parent_id: string | null } | null }
+let state: State = { pages: [], hidden: [], requests: [], me: null, toast: null, templates: [], design: null, preview: null, creating: null }
 const subs = new Set<() => void>()
 let store!: Store
 export const savers = new Map<string, Saver>()
@@ -19,19 +20,29 @@ export const wiki = {
     state = { ...state, ...patch }
     subs.forEach((f) => f())
   },
-  get canEdit() { return state.me?.role === 'owner' || state.me?.role === 'editor' },
+  get canEdit() { return !!state.me && state.me.role !== 'viewer' },
+  /** 양식과 화면 디자인을 고칠 수 있는 사람 */
+  get canDesign() { return state.me?.role === 'owner' || state.me?.role === 'designer' },
+  patchTemplate(id: string, p: Partial<TemplateMeta>) {
+    wiki.set({ templates: state.templates.map((x) => (x.id === id ? { ...x, ...p } : x)) })
+  },
   patchPage(id: string, p: Partial<PageMeta>) {
     wiki.set({ pages: state.pages.map((x) => (x.id === id ? { ...x, ...p } : x)) })
   },
   async refresh() {
-    const [pages, hidden, requests] = await Promise.all([store.listPages(), store.memberOnly(), state.me?.role === 'owner' ? store.requests() : []])
+    const [pages, hidden, requests, templates, design] = await Promise.all([
+      store.listPages(), store.memberOnly(), state.me?.role === 'owner' ? store.requests() : [],
+      // 양식과 디자인을 못 받아도 문서는 열려야 한다.
+      wiki.canEdit ? store.templates().catch(() => state.templates) : [], store.design().catch(() => state.design),
+    ])
+    const mine = <T extends PageMeta>(p: T): T => { const s = savers.get(p.id); return s?.pending ? { ...p, title: s.draft.title, icon: s.draft.icon } : p }
     // 아직 저장 중인 제목·아이콘은 내 화면 것을 유지한다.
-    wiki.set({ hidden, requests, pages: pages.map((p) => { const s = savers.get(p.id); return s?.pending ? { ...p, title: s.draft.title, icon: s.draft.icon } : p }) })
+    wiki.set({ hidden, requests, design, pages: pages.map(mine), templates: templates.map(mine) })
   },
   /** 로그아웃하거나 권한을 잃으면 받아 둔 내용을 모두 비운다 */
   clear() {
     savers.clear()
-    wiki.set({ me: null, pages: [], hidden: [], requests: [] })
+    wiki.set({ me: null, pages: [], hidden: [], requests: [], templates: [], design: null, preview: null, creating: null })
   },
   toast(text: string) {
     const id = Date.now() + Math.random()
@@ -55,9 +66,11 @@ export function useWiki<T>(pick: (s: State) => T): T {
 
 // 주소는 #/p/<id> 꼴이다. GitHub Pages 하위 경로에서도 새로고침이 그대로 된다.
 export const pageHref = (id: string) => `#/p/${id}`
+export const templateHref = (id = '') => `#/t${id && '/' + id}`
 export const go = (id: string) => void (location.hash = `/p/${id}`)
 export const useHash = () => useSyncExternalStore((cb) => (addEventListener('hashchange', cb), () => removeEventListener('hashchange', cb)), () => location.hash)
 
+export const wikiName = (d?: Design | null) => d?.name || BASE.name
 export const titleOf = (p?: { title: string } | null) => p?.title || '제목 없음'
 export const when = (iso: string) => {
   const d = new Date(iso)

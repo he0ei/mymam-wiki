@@ -1,19 +1,35 @@
 import type { Editor } from '@tiptap/core'
 import { Check, CircleAlert, CloudUpload, Ellipsis, History, Lock, Menu as MenuIcon, Plus, X } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { PageEditor } from '../editor/Editor'
 import { Saver } from '../saver'
 import { ancestors } from '../store/tree'
-import { UserError, type Page, type Prop, type Tone } from '../store/types'
+import { UserError, type Draft, type Page, type PageMeta, type Prop, type Store, type Tone } from '../store/types'
 import { TONES } from '../editor/extensions'
-import { pageHref, savers, titleOf, useWiki, when, wiki } from '../wiki'
+import { pageHref, savers, titleOf, useWiki, when, wiki, wikiName } from '../wiki'
 import { MenuButton } from './common'
 import { HistoryPanel } from './History'
 import { Icon, ICONS } from './icons'
 import { ShareButton } from './Public'
-import { createPage, trashPage } from './Sidebar'
+import { newPage, trashPage } from './Sidebar'
 
-export function PageView({ id, onMenu }: { id: string; onMenu: () => void }) {
+/** 편집 화면이 다루는 대상. 문서와 양식이 같은 편집기와 저장 방식을 쓴다. */
+export type Source = {
+  noun: string
+  get: (id: string) => Promise<Page>
+  store: Pick<Store, 'savePage'>
+  href: (id: string) => string
+  patch: (id: string, p: Partial<PageMeta>) => void
+}
+const PAGE: Source = {
+  noun: '페이지',
+  get: (id) => wiki.store.getPage(id),
+  store: { savePage: (...a) => wiki.store.savePage(...a) },
+  href: pageHref,
+  patch: (id, p) => wiki.patchPage(id, p),
+}
+
+export function useSaver(id: string, source: Source) {
   const [saver, setSaver] = useState<Saver | null>(null)
   const [error, setError] = useState('')
   const [tick, setTick] = useState(0)
@@ -22,95 +38,115 @@ export function PageView({ id, onMenu }: { id: string; onMenu: () => void }) {
     setError('')
     const kept = savers.get(id)
     if (kept?.pending) { setSaver(kept); return } // 저장하지 못한 내용이 남아 있으면 그것부터 보여 준다
-    wiki.store.getPage(id).then(
+    source.get(id).then(
       (p) => {
         if (!live) return
-        const s = new Saver(wiki.store, id, p, (m) => wiki.patchPage(id, m))
+        const s = new Saver(source.store, id, p, (m) => source.patch(id, m))
         savers.set(id, s)
         setSaver(s)
       },
-      (e) => live && setError(e instanceof UserError ? e.message : '페이지를 불러오지 못했습니다.'),
+      (e) => live && setError(e instanceof UserError ? e.message : `${source.noun === '양식' ? '양식을' : '페이지를'} 불러오지 못했습니다.`),
     )
     return () => {
       live = false
       const s = savers.get(id)
       if (!s) return
       void s.flush().then(() => {
-        if (s.pending) wiki.toast(`‘${titleOf(s.draft)}’ 페이지에 저장하지 못한 내용이 있습니다. 다시 열어 확인해 주세요.`)
-        else if (savers.get(id) === s && location.hash !== pageHref(id)) savers.delete(id)
+        if (s.pending) wiki.toast(`‘${titleOf(s.draft)}’ ${source.noun}에 저장하지 못한 내용이 있습니다. 다시 열어 확인해 주세요.`)
+        else if (savers.get(id) === s && location.hash !== source.href(id)) savers.delete(id)
       })
     }
   }, [id, tick])
+  return { saver: saver?.id === id ? saver : null, error, retry: () => setTick((t) => t + 1) }
+}
 
-  const ready = saver?.id === id ? saver : null
+export function PageView({ id, onMenu }: { id: string; onMenu: () => void }) {
+  const { saver, error, retry } = useSaver(id, PAGE)
+  if (saver && !error) return <Loaded key={id} saver={saver} onMenu={onMenu} />
   return (
     <>
-      {ready && !error ? <Loaded key={id} saver={ready} onMenu={onMenu} /> : (
-        <>
-          <div className="top"><MenuBtn onMenu={onMenu} /></div>
-          <main>{error ? <div className="empty-state"><p>{error}</p><button type="button" className="btn" onClick={() => setTick((t) => t + 1)}>다시 불러오기</button></div> : <p className="muted">불러오는 중입니다.</p>}</main>
-        </>
-      )}
+      <div className="top"><MenuBtn onMenu={onMenu} /></div>
+      <main>{error ? <div className="empty-state"><p>{error}</p><button type="button" className="btn" onClick={retry}>다시 불러오기</button></div> : <p className="muted">불러오는 중입니다.</p>}</main>
     </>
   )
 }
-const MenuBtn = ({ onMenu }: { onMenu: () => void }) => <button type="button" className="icon-btn menu-btn" aria-label="페이지 목록 열기" onClick={onMenu}><MenuIcon size={20} /></button>
+export const MenuBtn = ({ onMenu }: { onMenu: () => void }) => <button type="button" className="icon-btn menu-btn" aria-label="페이지 목록 열기" onClick={onMenu}><MenuIcon size={20} /></button>
 
 function Loaded({ saver, onMenu }: { saver: Saver; onMenu: () => void }) {
-  useSyncExternalStore(saver.subscribe, saver.snapshot)
   const id = saver.id
   const pages = useWiki((s) => s.pages)
   const meta = pages.find((p) => p.id === id)
   const edit = wiki.canEdit && !meta?.trashed_at && !!meta
   const hidden = useWiki((s) => s.hidden).includes(id)
   const [history, setHistory] = useState(false)
+  return (
+    <>
+      <DocBody saver={saver} source={PAGE} edit={edit} version={meta?.version} placeholder="제목 없음" top={(draft) => (
+        <>
+          <div className="top">
+            <MenuBtn onMenu={onMenu} />
+            <nav className="crumb" aria-label="현재 위치">{ancestors(pages, id).map((p) => <span key={p.id}><a href={pageHref(p.id)}>{titleOf(p)}</a> / </span>)}<b>{titleOf(draft)}</b></nav>
+            <SaveBadge saver={saver} edit={edit} />
+            {hidden && <span className="badge share-badge" title="로그인한 멤버만 볼 수 있습니다"><Lock size={14} /><span>멤버만 보기</span></span>}
+            {!meta?.trashed_at && <ShareButton key={id} id={id} />}
+            <button type="button" className="icon-btn" aria-label="버전 기록" title="버전 기록" onClick={() => setHistory(true)}><History size={18} /></button>
+            {edit && meta && (
+              <MenuButton label="페이지 메뉴" icon={<Ellipsis size={18} />}>
+                {(close) => (
+                  <>
+                    <button type="button" onClick={() => { close(); newPage(id) }}>하위 페이지 추가</button>
+                    <button type="button" onClick={() => { close(); setHistory(true) }}>버전 기록</button>
+                    <button type="button" className="danger" onClick={() => { close(); void trashPage(meta) }}>휴지통으로 옮기기</button>
+                  </>
+                )}
+              </MenuButton>
+            )}
+          </div>
+          <ConflictBanner saver={saver} noun="페이지" />
+          {meta?.trashed_at && <div className="banner"><div>휴지통에 있는 페이지입니다. 복구하면 고칠 수 있습니다.</div></div>}
+        </>
+      )} />
+      {history && <HistoryPanel saver={saver} edit={edit} onClose={() => setHistory(false)} />}
+    </>
+  )
+}
+
+export function ConflictBanner({ saver, noun }: { saver: Saver; noun: '페이지' | '양식' }) {
+  if (saver.state !== 'conflict') return null
+  return (
+    <div className="banner" role="alert">
+      <CircleAlert size={20} />
+      <div><b>{saver.remote?.updated_by_name ?? '다른 사람'}님이 먼저 이 {noun}{noun === '양식' ? '을' : '를'} 고쳤습니다.</b> 아직 덮어쓰지 않았으니 어느 내용을 남길지 골라 주세요. {noun === '양식' ? '양식은 버전 기록이 없어서, 내 내용으로 저장하면 상대가 쓴 내용은 사라져요.' : '내 내용으로 저장해도 상대가 쓴 내용은 버전 기록에 남습니다.'}</div>
+      <div className="banner-btns">
+        <button type="button" className="btn" onClick={() => { if (confirm('내가 저장하지 못한 수정은 사라집니다. 최신 내용을 불러올까요?')) saver.adopt(saver.remote!) }}>최신 내용 불러오기</button>
+        <button type="button" className="btn primary" onClick={() => void saver.keepMine()}>내 내용으로 저장</button>
+      </div>
+    </div>
+  )
+}
+
+/** 아이콘, 제목, 속성, 본문. top 은 저장 상태가 바뀔 때마다 함께 다시 그려진다. */
+export function DocBody({ saver, source, edit, version, placeholder, top }: { saver: Saver; source: Source; edit: boolean; version?: number; placeholder: string; top: (draft: Draft) => ReactNode }) {
+  useSyncExternalStore(saver.subscribe, saver.snapshot)
+  const id = saver.id
   const editor = useRef<Editor | null>(null)
   const setEditor = useCallback((e: Editor | null) => { editor.current = e }, [])
   const onContent = useCallback((content: Page['content']) => saver.edit({ content }), [saver])
+  const name = useWiki((s) => wikiName(s.design))
   const { draft } = saver
 
-  useEffect(() => { document.title = `${titleOf(draft)} · MYMAM Wiki` }, [draft.title])
+  useEffect(() => { document.title = `${titleOf(draft)} · ${name}` }, [draft.title, name])
   // 다른 사람이 고친 내용: 내가 고치는 중이 아니면 바로 반영하고, 고치는 중이면 저장할 때 충돌로 알린다.
   useEffect(() => {
-    if (!meta || saver.pending || meta.version <= saver.base) return
-    wiki.store.getPage(id).then((p) => { if (!saver.pending && p.version > saver.base) saver.adopt(p) }, () => {})
-  }, [meta?.version])
+    if (!version || saver.pending || version <= saver.base) return
+    source.get(id).then((p) => { if (!saver.pending && p.version > saver.base) saver.adopt(p) }, () => {})
+  }, [version])
 
-  const title = (t: string) => { saver.edit({ title: t }); wiki.patchPage(id, { title: t }) }
-  const icon = (i: string) => { saver.edit({ icon: i }); wiki.patchPage(id, { icon: i }) }
-
+  const title = (t: string) => { saver.edit({ title: t }); source.patch(id, { title: t }) }
+  const icon = (i: string) => { saver.edit({ icon: i }); source.patch(id, { icon: i }) }
   return (
     <>
-      <div className="top">
-        <MenuBtn onMenu={onMenu} />
-        <nav className="crumb" aria-label="현재 위치">{ancestors(pages, id).map((p) => <span key={p.id}><a href={pageHref(p.id)}>{titleOf(p)}</a> / </span>)}<b>{titleOf(draft)}</b></nav>
-        <SaveBadge saver={saver} edit={edit} />
-        {hidden && <span className="badge share-badge" title="로그인한 멤버만 볼 수 있습니다"><Lock size={14} /><span>멤버만 보기</span></span>}
-        {!meta?.trashed_at && <ShareButton key={id} id={id} />}
-        <button type="button" className="icon-btn" aria-label="버전 기록" title="버전 기록" onClick={() => setHistory(true)}><History size={18} /></button>
-        {edit && meta && (
-          <MenuButton label="페이지 메뉴" icon={<Ellipsis size={18} />}>
-            {(close) => (
-              <>
-                <button type="button" onClick={() => { close(); void createPage(id) }}>하위 페이지 추가</button>
-                <button type="button" onClick={() => { close(); setHistory(true) }}>버전 기록</button>
-                <button type="button" className="danger" onClick={() => { close(); void trashPage(meta) }}>휴지통으로 옮기기</button>
-              </>
-            )}
-          </MenuButton>
-        )}
-      </div>
-      {saver.state === 'conflict' && (
-        <div className="banner" role="alert">
-          <CircleAlert size={20} />
-          <div><b>{saver.remote?.updated_by_name ?? '다른 사람'}님이 먼저 이 페이지를 고쳤습니다.</b> 아직 덮어쓰지 않았으니 어느 내용을 남길지 골라 주세요. 내 내용으로 저장해도 상대가 쓴 내용은 버전 기록에 남습니다.</div>
-          <div className="banner-btns">
-            <button type="button" className="btn" onClick={() => { if (confirm('내가 저장하지 못한 수정은 사라집니다. 최신 내용을 불러올까요?')) saver.adopt(saver.remote!) }}>최신 내용 불러오기</button>
-            <button type="button" className="btn primary" onClick={() => void saver.keepMine()}>내 내용으로 저장</button>
-          </div>
-        </div>
-      )}
-      {meta?.trashed_at && <div className="banner"><div>휴지통에 있는 페이지입니다. 복구하면 고칠 수 있습니다.</div></div>}
+      {top(draft)}
       <main>
         <article>
           {edit ? (
@@ -118,18 +154,17 @@ function Loaded({ saver, onMenu }: { saver: Saver; onMenu: () => void }) {
               {(close) => <div className="icon-grid">{Object.entries(ICONS).map(([k, [, name]]) => <button type="button" key={k} title={name} aria-label={name} aria-pressed={k === draft.icon} onClick={() => { close(); icon(k) }}><Icon name={k} size={20} /></button>)}</div>}
             </MenuButton>
           ) : <div className="page-icon"><Icon name={draft.icon} size={32} stroke={1.3} /></div>}
-          {edit ? <TitleInput value={draft.title} onChange={title} onEnter={() => { editor.current?.view.focus(); editor.current?.commands.focus('start') }} /> : <h1>{titleOf(draft)}</h1>}
+          {edit ? <TitleInput value={draft.title} placeholder={placeholder} onChange={title} onEnter={() => { editor.current?.view.focus(); editor.current?.commands.focus('start') }} /> : <h1>{titleOf(draft)}</h1>}
           <Props value={draft.props} edit={edit} onChange={(props) => saver.edit({ props })} />
           <PageEditor content={draft.content} epoch={saver.epoch} editable={edit} onChange={onContent} onReady={setEditor} />
           <div className="foot">마지막 수정 {when(saver.updated.at)}{saver.updated.by ? ` · ${saver.updated.by}` : ''}</div>
         </article>
       </main>
-      {history && <HistoryPanel saver={saver} edit={edit} onClose={() => setHistory(false)} />}
     </>
   )
 }
 
-function SaveBadge({ saver, edit }: { saver: Saver; edit: boolean }) {
+export function SaveBadge({ saver, edit }: { saver: Saver; edit: boolean }) {
   if (!edit) return <span className="badge">보기 전용</span>
   const s = saver.state
   return (
@@ -141,12 +176,12 @@ function SaveBadge({ saver, edit }: { saver: Saver; edit: boolean }) {
   )
 }
 
-function TitleInput({ value, onChange, onEnter }: { value: string; onChange: (v: string) => void; onEnter: () => void }) {
+function TitleInput({ value, placeholder, onChange, onEnter }: { value: string; placeholder: string; onChange: (v: string) => void; onEnter: () => void }) {
   const ref = useRef<HTMLTextAreaElement>(null)
   const fit = () => { const e = ref.current; if (e) { e.style.height = 'auto'; e.style.height = e.scrollHeight + 'px' } }
   useEffect(fit, [value])
   useEffect(() => { addEventListener('resize', fit); if (!value) ref.current?.focus(); return () => removeEventListener('resize', fit) }, [])
-  return <textarea ref={ref} className="title" rows={1} maxLength={200} placeholder="제목 없음" aria-label="페이지 제목" value={value}
+  return <textarea ref={ref} className="title" rows={1} maxLength={200} placeholder={placeholder} aria-label={placeholder === '양식 이름' ? placeholder : '페이지 제목'} value={value}
     onChange={(e) => onChange(e.target.value.replace(/\n/g, ' '))}
     onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); onEnter() } }} />
 }

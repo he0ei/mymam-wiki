@@ -1,5 +1,5 @@
 import { createClient, type PostgrestError } from '@supabase/supabase-js'
-import { checkImage, IMAGE_TYPES, UserError, type Hit, type Invite, type JoinRequest, type Member, type Page, type PageMeta, type PublicPage, type Store, type Version } from './types'
+import { checkImage, IMAGE_TYPES, UserError, type Design, type Hit, type Invite, type JoinRequest, type Member, type Page, type PageMeta, type PublicPage, type Store, type Version } from './types'
 
 // 공개용(publishable) 키다. 이 키만으로는 아무것도 읽을 수 없고, 권한은 DB 의 RLS 가 정한다.
 const URL = 'https://zbcjubxocqtkykiozfgs.supabase.co'
@@ -7,6 +7,9 @@ const KEY = 'sb_publishable_emxLbLu0HFL8KFzexQ-vrQ_70uRcZmC'
 
 const META = 'id,parent_id,position,title,icon,version,trashed_at,updated_at,updated_by_name'
 const FULL = META + ',props,content'
+const T_META = 'id,position,title,icon,version,updated_at,updated_by_name'
+const asPage = <T extends object>(t: T) => ({ ...t, parent_id: null, trashed_at: null })
+const DESIGN = 'accent,ink,font_size,width,name,logo'
 
 const ERRORS: Record<string, string> = {
   INVITE_INVALID: '이미 사용했거나 만료·취소된 링크입니다. 소유자에게 새 링크를 요청해 주세요.',
@@ -141,6 +144,36 @@ export function createSupabaseStore(): Store {
       if (r.error?.code !== '23505') unwrap(r) // 다른 창에서 이미 바꿨으면 그대로 둔다
     },
     openPublic: (pageId) => call('share', { page: pageId }) as Promise<PublicPage>,
+
+    async templates() {
+      return unwrap(await db.from('page_templates').select(T_META).order('position').order('created_at').returns<PageMeta[]>()).map(asPage)
+    },
+    async getTemplate(id) {
+      const t = unwrap(await db.from('page_templates').select(T_META + ',props,content').eq('id', id).maybeSingle<Page>())
+      if (!t) throw new UserError('양식을 찾을 수 없어요. 다른 사람이 지웠을 수 있어요.')
+      return asPage(t)
+    },
+    async createTemplate(p) {
+      return asPage(unwrap(await db.from('page_templates').insert(p).select(T_META).single<PageMeta>()))
+    },
+    async saveTemplate(id, draft, base) {
+      const rows = unwrap(await db.from('page_templates').update({ ...draft }).eq('id', id).eq('version', base).select(T_META).returns<PageMeta[]>())
+      if (rows.length) return { ok: true, page: asPage(rows[0]) }
+      const remote = await this.getTemplate(id)
+      if (remote.version === base) throw new UserError('양식을 고칠 권한이 없어요.')
+      return { ok: false, remote }
+    },
+    async removeTemplate(id) {
+      changed(unwrap(await db.from('page_templates').delete().eq('id', id).select('id')))
+    },
+    async design() {
+      return unwrap(await db.from('wiki_design').select(DESIGN).single<Design>())
+    },
+    async saveDesign({ accent, ink, font_size, width, name, logo }) {
+      const r = await db.from('wiki_design').update({ accent, ink, font_size, width, name, logo }).eq('id', true).select('id')
+      if (r.error?.code === '23514') throw new UserError('쓸 수 없는 값이 있어요. 이름은 30자까지이고 < > 는 쓸 수 없어요.')
+      changed(unwrap(r))
+    },
 
     async uploadImage(file) {
       checkImage(file)

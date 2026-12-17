@@ -148,7 +148,7 @@ export const baseExtensions = () => [
     paragraph: false,
     orderedList: false,
     heading: { levels: [1, 2, 3] },
-    dropcursor: { color: '#785186', width: 2 },
+    dropcursor: { color: 'var(--p)', width: 2 },
     link: {
       openOnClick: false,
       autolink: true,

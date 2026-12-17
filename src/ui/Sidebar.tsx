@@ -1,19 +1,27 @@
-import { ChevronRight, Ellipsis, Lock, LogOut, Plus, Search, Trash2, Users } from 'lucide-react'
+import { ChevronRight, Ellipsis, LayoutTemplate, Lock, LogOut, Palette, Plus, Search, Trash2, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ROLE_NAME, type PageMeta } from '../store/types'
 import { ancestors, buildTree, flatten, isInside, positionAt, type Node } from '../store/tree'
 import { go, pageHref, savers, titleOf, useWiki, wiki } from '../wiki'
+import { Brand } from './Brand'
 import { MenuButton, Modal } from './common'
 import { Icon } from './icons'
 
 const OPEN_KEY = 'mymam-wiki-open'
 const readOpen = (): Record<string, boolean> => { try { return JSON.parse(localStorage.getItem(OPEN_KEY) ?? '{}') } catch { return {} } }
 
-export async function createPage(parent_id: string | null) {
+/** 양식이 있으면 고르는 창을 열고, 없으면 바로 빈 문서를 만든다 */
+export function newPage(parent_id: string | null) {
+  if (wiki.state.templates.length) wiki.set({ creating: { parent_id } })
+  else void createPage(parent_id)
+}
+/** 양식은 만드는 순간의 내용을 복사한다. 제목은 비워 두어 바로 쓰게 한다. */
+export async function createPage(parent_id: string | null, template?: string) {
   const sib = wiki.state.pages.filter((p) => p.parent_id === parent_id && !p.trashed_at).sort((a, b) => a.position - b.position)
   const id = crypto.randomUUID()
-  await wiki.run(async () => {
-    const page = await wiki.store.createPage({ id, parent_id, position: positionAt(sib, sib.length) })
+  return wiki.run(async () => {
+    const t = template ? await wiki.store.getTemplate(template) : null
+    const page = await wiki.store.createPage({ id, parent_id, position: positionAt(sib, sib.length), ...(t && { draft: { title: '', icon: t.icon, props: t.props, content: t.content } }) })
     wiki.set({ pages: [...wiki.state.pages, page] })
     go(id)
   }, '페이지를 만들지 못했습니다.')
@@ -47,7 +55,7 @@ async function move(id: string, parent: string | null, index: number, sib: PageM
 
 type Drop = { id: string; zone: 'before' | 'inside' | 'after' } | null
 
-export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { current: string; onSearch: () => void; onMembers: () => void; onTrash: () => void; onSignOut: () => void }) {
+export function Sidebar({ current, onSearch, onMembers, onTrash, onDesign, onSignOut }: { current: string; onSearch: () => void; onMembers: () => void; onDesign: () => void; onTrash: () => void; onSignOut: () => void }) {
   const pages = useWiki((s) => s.pages)
   const me = useWiki((s) => s.me)!
   const hidden = useWiki((s) => s.hidden)
@@ -105,7 +113,7 @@ export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { 
                 {(close) => (
                   <>
                     <button type="button" onClick={() => { close(); setRenaming(n.id) }}>이름 바꾸기</button>
-                    <button type="button" onClick={() => { close(); toggle(n.id, true); void createPage(n.id) }}>하위 페이지 추가</button>
+                    <button type="button" onClick={() => { close(); toggle(n.id, true); newPage(n.id) }}>하위 페이지 추가</button>
                     <button type="button" disabled={i === 0} onClick={() => { close(); const s = siblings.filter((x) => x !== n); void move(n.id, n.parent_id, i - 1, s) }}>위로 옮기기</button>
                     <button type="button" disabled={i === siblings.length - 1} onClick={() => { close(); const s = siblings.filter((x) => x !== n); void move(n.id, n.parent_id, i + 1, s) }}>아래로 옮기기</button>
                     <button type="button" onClick={() => { close(); setMoving(n) }}>다른 페이지 아래로 옮기기</button>
@@ -113,7 +121,7 @@ export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { 
                   </>
                 )}
               </MenuButton>
-              <button type="button" className="icon-btn" aria-label={`${titleOf(n)} 아래에 페이지 추가`} title="하위 페이지 추가" onClick={() => { toggle(n.id, true); void createPage(n.id) }}><Plus size={16} /></button>
+              <button type="button" className="icon-btn" aria-label={`${titleOf(n)} 아래에 페이지 추가`} title="하위 페이지 추가" onClick={() => { toggle(n.id, true); newPage(n.id) }}><Plus size={16} /></button>
             </span>
           )}
         </div>
@@ -124,12 +132,14 @@ export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { 
 
   return (
     <>
-      <div className="ws"><b>M</b>MYMAM Wiki</div>
+      <Brand />
       <button type="button" className="find" onClick={onSearch}><Search size={18} /><span>페이지 검색</span><kbd>{/Mac|iPhone|iPad/.test(navigator.userAgent) ? '⌘K' : 'Ctrl K'}</kbd></button>
-      <div className="sec"><span>페이지</span>{edit && <button type="button" className="icon-btn" aria-label="새 페이지" title="새 페이지" onClick={() => void createPage(null)}><Plus size={16} /></button>}</div>
+      <div className="sec"><span>페이지</span>{edit && <button type="button" className="icon-btn" aria-label="새 페이지" title="새 페이지" onClick={() => newPage(null)}><Plus size={16} /></button>}</div>
       <nav className="tree" aria-label="페이지"><ul>{tree.map((n) => row(n, tree, 0))}</ul>{!tree.length && <p className="muted pad">아직 페이지가 없습니다.</p>}</nav>
       <div className="side-foot">
         {edit && <button type="button" onClick={onTrash}><Trash2 size={18} />휴지통</button>}
+        {wiki.canDesign && <button type="button" aria-current={current === 'templates' ? 'page' : undefined} onClick={() => { location.hash = '/t' }}><LayoutTemplate size={18} />문서 양식</button>}
+        {wiki.canDesign && <button type="button" onClick={onDesign}><Palette size={18} />화면 디자인</button>}
         {me.role === 'owner' && <button type="button" onClick={onMembers}><Users size={18} />멤버 관리{requests.length > 0 && <span className="count" aria-label={`가입 신청 ${requests.length}건`}>{requests.length}</span>}</button>}
         <div className="who"><span><b>{me.display_name}</b><small>{ROLE_NAME[me.role]}</small></span><button type="button" className="icon-btn" aria-label="로그아웃" title="로그아웃" onClick={onSignOut}><LogOut size={18} /></button></div>
       </div>

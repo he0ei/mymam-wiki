@@ -1,8 +1,9 @@
 import { Copy, Share2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { PageEditor } from '../editor/Editor'
+import { applyDesign } from '../design'
 import type { PublicPage } from '../store/types'
-import { pageHref, titleOf, useWiki, wiki } from '../wiki'
+import { pageHref, titleOf, useWiki, wiki, wikiName } from '../wiki'
 import { Modal } from './common'
 import { msg } from './Gate'
 import { Icon } from './icons'
@@ -36,14 +37,14 @@ export function PublicScreen({ id, who, onGate, onSignOut }: { id: string; who: 
         return url
       },
     }
-    load().then((p) => { if (live) { setPage(p); document.title = `${titleOf(p)} · MYMAM Wiki` } }, (e) => live && setError(msg(e)))
-    return () => { live = false; wiki.shared = null; document.title = 'MYMAM Wiki' }
+    load().then((p) => { if (live) { setPage(p); applyDesign(p.design ?? null); document.title = `${titleOf(p)} · ${wikiName(p.design)}` } }, (e) => live && setError(msg(e)))
+    return () => { live = false; wiki.shared = null; applyDesign(null); document.title = 'MYMAM Wiki' }
   }, [id])
 
   return (
     <div className="body">
       <div className="top">
-        <span className="crumb">MYMAM Wiki</span>
+        <span className="crumb brand">{page?.design?.logo && <img src={page.design.logo} alt="" onError={(e) => { e.currentTarget.hidden = true }} />}<span>{wikiName(page?.design)}</span></span>
         {who === 'login' ? (
           <><button type="button" className="btn" onClick={() => onGate('login')}>로그인</button><button type="button" className="btn primary" onClick={() => onGate('signup')}>회원가입</button></>
         ) : <button type="button" className="btn" onClick={onSignOut}>로그아웃</button>}

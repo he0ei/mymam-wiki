@@ -1,7 +1,9 @@
 import type { JSONContent } from '@tiptap/core'
 
-export type Role = 'owner' | 'editor' | 'viewer'
-export const ROLE_NAME: Record<Role, string> = { owner: '소유자', editor: '편집', viewer: '보기만' }
+export type Role = 'owner' | 'designer' | 'editor' | 'viewer'
+/** 소유자가 가입을 승인하며 줄 수 있는 역할 */
+export type JoinRole = Exclude<Role, 'owner'>
+export const ROLE_NAME: Record<Role, string> = { owner: '소유자', designer: '편집 + 템플릿', editor: '편집', viewer: '보기만' }
 
 export type Tone = 'gray' | 'plain' | 'green' | 'red' | 'yellow' | 'purple'
 export type Prop =
@@ -22,6 +24,11 @@ export type PageMeta = {
 }
 export type Draft = { title: string; icon: string; props: Prop[]; content: JSONContent }
 export type Page = PageMeta & Draft
+/** 새 문서 양식. 문서와 같은 편집 화면과 저장 방식을 쓰려고 모양을 맞춘다(상위 페이지와 휴지통은 늘 비어 있다). */
+export type TemplateMeta = PageMeta
+export type Template = Page
+/** 화면 디자인. null 은 기본값이다. */
+export type Design = { accent: string | null; ink: string | null; font_size: number | null; width: number | null; name: string | null; logo: string | null }
 export type Version = {
   id: number
   version: number
@@ -46,7 +53,8 @@ export type Hit = { id: string; title: string; icon: string; snippet: string }
 export type SaveResult = { ok: true; page: PageMeta } | { ok: false; remote: Page }
 export type JoinRequest = { user_id: string; email: string; display_name: string; created_at: string }
 /** 로그인 없이 받은 문서 */
-export type PublicPage = Draft & { images: Record<string, string> }
+/** design.logo 는 저장 경로가 아니라 바로 열 수 있는 주소다 */
+export type PublicPage = Draft & { images: Record<string, string>; design?: Design | null }
 export type InviteInfo = { kind: 'invite' | 'reset'; role: Role | null; email: string | null; expires_at: string }
 
 /** 화면에 그대로 보여 줄 수 있는 오류 */
@@ -79,6 +87,15 @@ export interface Store {
   setMemberOnly(pageId: string, on: boolean): Promise<void>
   openPublic(pageId: string): Promise<PublicPage>
 
+  /** 편집 권한이 있는 사람만 읽는다 */
+  templates(): Promise<TemplateMeta[]>
+  getTemplate(id: string): Promise<Template>
+  createTemplate(p: { id: string; position: number }): Promise<TemplateMeta>
+  saveTemplate(id: string, draft: Draft, base: number): Promise<SaveResult>
+  removeTemplate(id: string): Promise<void>
+  design(): Promise<Design>
+  saveDesign(d: Design): Promise<void>
+
   uploadImage(file: File): Promise<string>
   imageUrl(path: string): Promise<string>
 
@@ -86,7 +103,7 @@ export interface Store {
   setRole(userId: string, role: Role): Promise<void>
   removeMember(userId: string): Promise<void>
   requests(): Promise<JoinRequest[]>
-  approve(userId: string, role: 'editor' | 'viewer'): Promise<void>
+  approve(userId: string, role: JoinRole): Promise<void>
   reject(userId: string): Promise<void>
   invites(): Promise<Invite[]>
   /** 만든 링크의 토큰 원문. 다시 볼 수 없다. */

@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { buildTree } from './store/tree'
+import { applyDesign } from './design'
 import { savers, useHash, useWiki, wiki } from './wiki'
 import { MembersDialog, SearchDialog, TrashDialog } from './ui/Dialogs'
+import { DesignPanel } from './ui/Design'
 import { Entrance, InviteScreen, NoAccess, Waiting } from './ui/Gate'
 import { PageView } from './ui/PageView'
 import { PublicScreen } from './ui/Public'
-import { createPage, Sidebar } from './ui/Sidebar'
+import { newPage, Sidebar } from './ui/Sidebar'
+import { NewPageDialog, TemplateList, TemplateView } from './ui/Templates'
 
 type Phase = 'loading' | 'login' | 'pending' | 'none' | 'ready' | 'error'
 
@@ -72,15 +75,23 @@ export function App() {
 
 function Workspace({ hash, onSignOut, onLost }: { hash: string; onSignOut: () => void; onLost: () => void }) {
   const pages = useWiki((s) => s.pages)
+  useWiki((s) => s.me) // 권한이 바뀌면 바로 다시 그린다
+  const creating = useWiki((s) => s.creating)
+  const design = useWiki((s) => s.preview ?? s.design)
+  useEffect(() => applyDesign(design), [design])
+  useEffect(() => () => applyDesign(null), []) // 로그인 화면은 늘 기본 모습이다
+  const [designing, setDesigning] = useState(false)
   const [dialog, setDialog] = useState<'' | 'search' | 'members' | 'trash'>('')
   const [side, setSide] = useState(false)
   const aside = useRef<HTMLElement>(null)
   const inHash = /^#\/p\/([\w-]+)$/.exec(hash)?.[1]
+  // #/t 는 양식 목록, #/t/<id> 는 양식 편집. 고칠 권한이 없으면 첫 문서로 간다.
+  const template = wiki.canDesign ? /^#\/t(?:\/([\w-]+))?$/.exec(hash) : null
   const id = inHash ?? buildTree(pages)[0]?.id
   // 첫 페이지를 주소에 고정한다. 그러지 않으면 순서를 바꿀 때 보던 페이지가 바뀐다.
-  useEffect(() => { if (!inHash && id) location.replace('#/p/' + id) }, [inHash, id])
+  useEffect(() => { if (!inHash && !template && id) location.replace('#/p/' + id) }, [inHash, !template, id])
 
-  useEffect(() => { setSide(false); scrollTo(0, 0) }, [id])
+  useEffect(() => { setSide(false); scrollTo(0, 0) }, [template ? template[0] : id])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setDialog('search') }
@@ -109,12 +120,15 @@ function Workspace({ hash, onSignOut, onLost }: { hash: string; onSignOut: () =>
   return (
     <div className="app">
       <aside ref={aside} className={side ? 'open' : ''}>
-        <Sidebar current={id ?? ''} onSearch={() => { setSide(false); setDialog('search') }} onMembers={() => { setSide(false); setDialog('members') }} onTrash={() => { setSide(false); setDialog('trash') }} onSignOut={onSignOut} />
+        <Sidebar current={template ? 'templates' : id ?? ''} onSearch={() => { setSide(false); setDialog('search') }} onMembers={() => { setSide(false); setDialog('members') }} onTrash={() => { setSide(false); setDialog('trash') }} onDesign={() => { setSide(false); setDesigning(true) }} onSignOut={onSignOut} />
       </aside>
       {side && <button type="button" className="scrim" aria-label="페이지 목록 닫기" onClick={() => setSide(false)} />}
       <div className="body">
-        {id ? <PageView id={id} onMenu={() => setSide(true)} /> : <div className="empty-state full"><p>아직 페이지가 없습니다.</p>{wiki.canEdit && <button type="button" className="btn primary" onClick={() => void createPage(null)}>첫 페이지 만들기</button>}</div>}
+        {template ? (template[1] ? <TemplateView key={template[1]} id={template[1]} onMenu={() => setSide(true)} /> : <TemplateList onMenu={() => setSide(true)} />)
+          : id ? <PageView id={id} onMenu={() => setSide(true)} /> : <div className="empty-state full"><p>아직 페이지가 없습니다.</p>{wiki.canEdit && <button type="button" className="btn primary" onClick={() => newPage(null)}>첫 페이지 만들기</button>}</div>}
       </div>
+      {creating && wiki.canEdit && <NewPageDialog parent_id={creating.parent_id} onClose={() => wiki.set({ creating: null })} />}
+      {designing && wiki.canDesign && <DesignPanel onClose={() => setDesigning(false)} />}
       {dialog === 'search' && <SearchDialog onClose={() => setDialog('')} />}
       {dialog === 'members' && <MembersDialog onClose={() => setDialog('')} />}
       {dialog === 'trash' && <TrashDialog onClose={() => setDialog('')} />}

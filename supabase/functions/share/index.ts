@@ -13,6 +13,7 @@ Deno.serve(async (req: Request) => {
         const { data, error } = await admin.rpc('get_public_page', { p_id: id })
         return { data: data?.[0] ?? null, error }
       },
+      getDesign: async () => (await admin.from('wiki_design').select('accent,ink,font_size,width,name,logo').maybeSingle()).data,
       sign: async (paths, seconds) => {
         const { data } = await admin.storage.from('wiki-images').createSignedUrls(paths, seconds)
         return Object.fromEntries((data ?? []).filter((x) => x.path && x.signedUrl).map((x) => [x.path, x.signedUrl]))

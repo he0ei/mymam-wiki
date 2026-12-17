@@ -1,6 +1,6 @@
 import { Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { ROLE_NAME, type Hit, type Invite, type JoinRequest, type Member, type Role } from '../store/types'
+import { ROLE_NAME, type Hit, type Invite, type JoinRequest, type JoinRole, type Member, type Role } from '../store/types'
 import { ancestors } from '../store/tree'
 import { go, titleOf, useWiki, when, wiki } from '../wiki'
 import { Modal } from './common'
@@ -72,12 +72,12 @@ const inviteUrl = (token: string) => `${location.origin}${location.pathname}#/in
 
 /** 가입은 편집하려고 하는 것이라 편집을 기본으로 둔다. */
 function Request({ r, busy, act }: { r: JoinRequest; busy: boolean; act: (job: () => Promise<unknown>) => Promise<void> }) {
-  const [role, setRole] = useState<'editor' | 'viewer'>('editor')
+  const [role, setRole] = useState<JoinRole>('editor')
   return (
     <div className="line">
       <span className="line-main"><b>{r.display_name}</b><small>{r.email}</small><small>{when(r.created_at)} 신청</small></span>
       <select className="field small" value={role} disabled={busy} aria-label={`${r.display_name} 승인 권한`} onChange={(e) => setRole(e.target.value as typeof role)}>
-        <option value="editor">{ROLE_NAME.editor}</option><option value="viewer">{ROLE_NAME.viewer}</option>
+        {(['editor', 'designer', 'viewer'] as JoinRole[]).map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}
       </select>
       <button type="button" className="btn primary" disabled={busy} onClick={() => void act(async () => { await wiki.store.approve(r.user_id, role); wiki.toast(`${r.display_name}님을 ${ROLE_NAME[role]} 권한으로 승인했습니다.`) })}>승인</button>
       <button type="button" className="btn danger" disabled={busy} onClick={() => confirm(`${r.display_name}님의 신청을 거절할까요? 신청과 계정이 삭제됩니다.`) && void act(() => wiki.store.reject(r.user_id))}>거절</button>
@@ -117,10 +117,11 @@ export function MembersDialog({ onClose }: { onClose: () => void }) {
       <section>
         <h3>초대 링크 만들기</h3>
         <form className="invite-form" onSubmit={(e) => { e.preventDefault(); void make({ role, label: label.trim() }, `${ROLE_NAME[role]} 권한 초대 링크입니다. 7일 안에 한 번만 쓸 수 있습니다.`) }}>
-          <label>권한<select className="field" value={role} onChange={(e) => setRole(e.target.value as Role)}>{(['editor', 'viewer', 'owner'] as Role[]).map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}</select></label>
+          <label>권한<select className="field" value={role} onChange={(e) => setRole(e.target.value as Role)}>{(['editor', 'designer', 'viewer', 'owner'] as Role[]).map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}</select></label>
           <label>받는 사람 메모<input className="field" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} placeholder="예: 운영팀 담당자" /></label>
           <button type="submit" className="btn primary" disabled={busy}>링크 만들기</button>
         </form>
+        {role === 'designer' && <p className="muted">글 고치기에 더해 문서 양식과 화면 디자인을 바꿀 수 있어요. 멤버 관리와 공개 범위는 바꿀 수 없어요.</p>}
         {role === 'owner' && <p className="muted">소유자는 멤버를 초대하고 내보내며 다른 소유자의 역할도 바꿀 수 있습니다.</p>}
         {made && (
           <div className="made" role="status">
@@ -138,7 +139,7 @@ export function MembersDialog({ onClose }: { onClose: () => void }) {
               const r = e.target.value as Role
               if (m.user_id === me.user_id && !confirm('내 권한을 바꾸면 멤버 관리를 할 수 없게 됩니다. 바꿀까요?')) return
               void act(async () => { await wiki.store.setRole(m.user_id, r); if (m.user_id === me.user_id) wiki.set({ me: await wiki.store.me() }) })
-            }}>{(['owner', 'editor', 'viewer'] as Role[]).map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}</select>
+            }}>{(['owner', 'designer', 'editor', 'viewer'] as Role[]).map((r) => <option key={r} value={r}>{ROLE_NAME[r]}</option>)}</select>
             <button type="button" className="btn" disabled={busy} onClick={() => void make({ reset: m.user_id }, `${m.display_name}님의 비밀번호 재설정 링크입니다. 24시간 안에 한 번만 쓸 수 있습니다.`)}>비밀번호 재설정</button>
             <button type="button" className="btn danger" disabled={busy || m.user_id === me.user_id} onClick={() => confirm(`${m.display_name}님을 내보낼까요? 바로 위키를 볼 수 없게 되고 로그인 계정도 삭제됩니다. 쓴 글은 남습니다.`) && void act(() => wiki.store.removeMember(m.user_id))}>내보내기</button>
           </div>
