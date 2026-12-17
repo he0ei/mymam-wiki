@@ -46,7 +46,7 @@ export function ImageView({ node, editor, updateAttributes, selected }: NodeView
   const box = useRef<HTMLDivElement>(null)
   const load = () => {
     setError(false)
-    wiki.store.imageUrl(path).then(setUrl, () => setError(true))
+    ;(wiki.shared ? wiki.shared.image(path) : wiki.store.imageUrl(path)).then(setUrl, () => setError(true))
   }
   useEffect(load, [path])
   const resize = (e: React.PointerEvent) => {
@@ -93,12 +93,13 @@ function usePage(id: string) {
   const p = useWiki((s) => s.pages).find((x) => x.id === id)
   return p && !p.trashed_at ? p : null
 }
+const goneText = () => (wiki.shared ? '공유되지 않은 페이지' : '삭제되었거나 볼 수 없는 페이지')
 export function MentionView({ node }: NodeViewProps) {
   const p = usePage(node.attrs.page)
   return (
     <NodeViewWrapper as="span" className="mention-wrap">
       {p ? <a className="mention" href={pageHref(p.id)} contentEditable={false}><Icon name={p.icon} size={18} />{titleOf(p)}</a>
-        : <span className="mention gone">삭제되었거나 볼 수 없는 페이지</span>}
+        : <span className="mention gone">{goneText()}</span>}
     </NodeViewWrapper>
   )
 }
@@ -113,7 +114,7 @@ export function PageCardView({ node, editor, updateAttributes }: NodeViewProps) 
             <option value="">연결할 페이지를 고르세요</option>
             {pages.filter((x) => !x.trashed_at).map((x) => <option key={x.id} value={x.id}>{titleOf(x)}</option>)}
           </select>
-        ) : <span contentEditable={false} className="gone">삭제되었거나 볼 수 없는 페이지</span>}
+        ) : <span contentEditable={false} className="gone">{goneText()}</span>}
       <NodeViewContent className={'page-card-desc' + (node.content.size ? '' : ' empty')} />
     </NodeViewWrapper>
   )

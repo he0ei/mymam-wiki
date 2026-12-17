@@ -26,7 +26,7 @@ const WikiParagraph = Paragraph.extend({
 })
 const WikiOrderedList = OrderedList.extend({
   addAttributes() {
-    return { ...this.parent?.(), variant: data('variant') } // legend: 화면 캡처의 번호와 짝을 이루는 빨간 번호
+    return { ...this.parent?.(), variant: data('variant') } // legend: 화면 캡처의 번호와 짝을 이루는 퍼플 번호
   },
 })
 

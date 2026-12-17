@@ -1,15 +1,17 @@
 // 화면 전체가 함께 쓰는 상태. 편집기 안의 블록(페이지 링크, 이미지)도 여기서 읽는다.
 import { useSyncExternalStore } from 'react'
 import { Saver } from './saver'
-import { UserError, type Member, type PageMeta, type Store } from './store/types'
+import { UserError, type JoinRequest, type Member, type PageMeta, type Store } from './store/types'
 
-type State = { pages: PageMeta[]; me: Member | null; toast: { id: number; text: string } | null }
-let state: State = { pages: [], me: null, toast: null }
+type State = { pages: PageMeta[]; shares: string[]; requests: JoinRequest[]; me: Member | null; toast: { id: number; text: string } | null }
+let state: State = { pages: [], shares: [], requests: [], me: null, toast: null }
 const subs = new Set<() => void>()
 let store!: Store
 export const savers = new Map<string, Saver>()
 
 export const wiki = {
+  /** 공유 링크 화면에서만 채워진다. 이미지를 로그인 없이 받은 짧은 주소로 보여 준다. */
+  shared: null as null | { image: (path: string) => Promise<string> },
   get store() { return store },
   set store(s: Store) { store = s },
   get state() { return state },
@@ -22,9 +24,14 @@ export const wiki = {
     wiki.set({ pages: state.pages.map((x) => (x.id === id ? { ...x, ...p } : x)) })
   },
   async refresh() {
-    const pages = await store.listPages()
+    const [pages, shares, requests] = await Promise.all([store.listPages(), store.shares(), state.me?.role === 'owner' ? store.requests() : []])
     // 아직 저장 중인 제목·아이콘은 내 화면 것을 유지한다.
-    wiki.set({ pages: pages.map((p) => { const s = savers.get(p.id); return s?.pending ? { ...p, title: s.draft.title, icon: s.draft.icon } : p }) })
+    wiki.set({ shares, requests, pages: pages.map((p) => { const s = savers.get(p.id); return s?.pending ? { ...p, title: s.draft.title, icon: s.draft.icon } : p }) })
+  },
+  /** 로그아웃하거나 권한을 잃으면 받아 둔 내용을 모두 비운다 */
+  clear() {
+    savers.clear()
+    wiki.set({ me: null, pages: [], shares: [], requests: [] })
   },
   toast(text: string) {
     const id = Date.now() + Math.random()

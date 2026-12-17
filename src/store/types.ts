@@ -44,6 +44,9 @@ export type Invite = {
 }
 export type Hit = { id: string; title: string; icon: string; snippet: string }
 export type SaveResult = { ok: true; page: PageMeta } | { ok: false; remote: Page }
+export type JoinRequest = { user_id: string; email: string; display_name: string; created_at: string }
+/** 공유 링크로 받은 문서. page_id 는 멤버에게만 온다. */
+export type SharedPage = Draft & { images: Record<string, string>; page_id?: string }
 export type InviteInfo = { kind: 'invite' | 'reset'; role: Role | null; email: string | null; expires_at: string }
 
 /** 화면에 그대로 보여 줄 수 있는 오류 */
@@ -56,6 +59,10 @@ export interface Store {
   signOut(): Promise<void>
   me(): Promise<Member | null>
 
+  /** 승인을 기다리는 중이면 true */
+  waiting(): Promise<boolean>
+  signUp(p: { email: string; name: string; password: string }): Promise<void>
+
   listPages(): Promise<PageMeta[]>
   getPage(id: string): Promise<Page>
   createPage(p: { id: string; parent_id: string | null; position: number; draft?: Draft }): Promise<PageMeta>
@@ -67,12 +74,23 @@ export interface Store {
   versions(pageId: string): Promise<Version[]>
   getVersion(id: number): Promise<Draft>
 
+  /** 공유 중인 페이지 ID */
+  shares(): Promise<string[]>
+  /** 공유 토큰. 소유자만 읽을 수 있고, 꺼져 있으면 null */
+  shareToken(pageId: string): Promise<string | null>
+  setShare(pageId: string, on: boolean): Promise<void>
+  renewShare(pageId: string): Promise<void>
+  openShared(token: string): Promise<SharedPage>
+
   uploadImage(file: File): Promise<string>
   imageUrl(path: string): Promise<string>
 
   members(): Promise<Member[]>
   setRole(userId: string, role: Role): Promise<void>
   removeMember(userId: string): Promise<void>
+  requests(): Promise<JoinRequest[]>
+  approve(userId: string, role: 'editor' | 'viewer'): Promise<void>
+  reject(userId: string): Promise<void>
   invites(): Promise<Invite[]>
   /** 만든 링크의 토큰 원문. 다시 볼 수 없다. */
   createInvite(p: { role: Role; label: string } | { reset: string }): Promise<string>

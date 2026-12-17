@@ -1,5 +1,5 @@
 import { createClient, type PostgrestError } from '@supabase/supabase-js'
-import { checkImage, IMAGE_TYPES, UserError, type Hit, type Invite, type Member, type Page, type PageMeta, type Store, type Version } from './types'
+import { checkImage, IMAGE_TYPES, UserError, type Hit, type Invite, type JoinRequest, type Member, type Page, type PageMeta, type SharedPage, type Store, type Version } from './types'
 
 // 공개용(publishable) 키다. 이 키만으로는 아무것도 읽을 수 없고, 권한은 DB 의 RLS 가 정한다.
 const URL = 'https://zbcjubxocqtkykiozfgs.supabase.co'
@@ -8,13 +8,15 @@ const KEY = 'sb_publishable_emxLbLu0HFL8KFzexQ-vrQ_70uRcZmC'
 const META = 'id,parent_id,position,title,icon,version,trashed_at,updated_at,updated_by_name'
 const FULL = META + ',props,content'
 
-const INVITE_ERRORS: Record<string, string> = {
+const ERRORS: Record<string, string> = {
   INVITE_INVALID: '이미 사용했거나 만료·취소된 링크입니다. 소유자에게 새 링크를 요청해 주세요.',
   INVITE_BUSY: '이 링크를 처리하고 있습니다. 잠시 후 다시 시도해 주세요.',
   WEAK_PASSWORD: '비밀번호를 10자 이상으로 더 어렵게 정해 주세요.',
   BAD_EMAIL: '이메일 주소를 확인해 주세요.',
   BAD_NAME: '이름을 1~40자로 입력해 주세요.',
   ALREADY_MEMBER: '이미 이 위키의 멤버인 이메일입니다. 로그인해 주세요.',
+  SIGNUP_LIMITED: '지금은 가입 신청을 더 받을 수 없습니다. 한 시간쯤 뒤에 다시 시도하거나 위키 소유자에게 문의해 주세요.',
+  SHARE_INVALID: '공유가 꺼졌거나 링크가 바뀐 문서입니다. 링크를 보낸 사람에게 새 링크를 요청해 주세요.',
 }
 
 function unwrap<T>(r: { data: T | null; error: PostgrestError | null }): T {
@@ -45,19 +47,19 @@ export function createSupabaseStore(): Store {
   const db = createClient(URL, KEY, { auth: { detectSessionInUrl: false, storageKey: 'mymam-wiki-auth' } })
   const urls = new Map<string, { url: Promise<string>; until: number }>()
 
-  async function invite(body: object) {
+  async function call(name: 'invite' | 'signup' | 'share', body: object, jwt?: string) {
     let res: Response
     try {
-      res = await fetch(URL + '/functions/v1/invite', {
+      res = await fetch(URL + '/functions/v1/' + name, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', apikey: KEY },
+        headers: { 'content-type': 'application/json', apikey: KEY, ...(jwt && { authorization: `Bearer ${jwt}` }) },
         body: JSON.stringify(body),
       })
     } catch {
       throw new UserError('서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.')
     }
     const data = await res.json().catch(() => ({}))
-    if (!res.ok) throw new UserError(INVITE_ERRORS[data.error] ?? '처리하지 못했습니다. 잠시 후 다시 시도해 주세요.')
+    if (!res.ok) throw new UserError(ERRORS[data.error] ?? '처리하지 못했습니다. 잠시 후 다시 시도해 주세요.')
     return data
   }
 
@@ -71,7 +73,7 @@ export function createSupabaseStore(): Store {
     async signIn(email, password) {
       const { error } = await db.auth.signInWithPassword({ email: email.trim(), password })
       if (!error) return
-      if (error.status === 400) throw new UserError('이메일 또는 비밀번호가 맞지 않습니다.')
+      if (error.status === 400) throw new UserError('이메일 또는 비밀번호가 맞지 않습니다. 비밀번호를 잊었다면 위키 소유자에게 비밀번호 재설정 링크를 요청해 주세요.')
       if (error.status === 429) throw new UserError('로그인 시도가 많습니다. 잠시 후 다시 시도해 주세요.')
       throw new UserError('로그인하지 못했습니다. 잠시 후 다시 시도해 주세요.')
     },
@@ -84,6 +86,12 @@ export function createSupabaseStore(): Store {
       if (!id) return null
       return unwrap(await db.from('members').select('user_id,email,display_name,role,created_at').eq('user_id', id).maybeSingle<Member>())
     },
+
+    async waiting() {
+      const id = (await db.auth.getSession()).data.session?.user.id
+      return !!id && !!unwrap(await db.from('join_requests').select('user_id').eq('user_id', id).maybeSingle())
+    },
+    signUp: async (p) => void (await call('signup', p)),
 
     async listPages() {
       return unwrap(await db.from('pages').select(META).order('position').returns<PageMeta[]>())
@@ -124,6 +132,24 @@ export function createSupabaseStore(): Store {
       return unwrap(await db.from('page_versions').select('title,icon,props,content').eq('id', id).single())
     },
 
+    async shares() {
+      return unwrap(await db.from('page_shares').select('page_id').returns<{ page_id: string }[]>()).map((r) => r.page_id)
+    },
+    async shareToken(pageId) {
+      return unwrap(await db.from('share_tokens').select('token').eq('page_id', pageId).maybeSingle<{ token: string }>())?.token ?? null
+    },
+    async setShare(pageId, on) {
+      if (!on) return void unwrap(await db.from('page_shares').delete().eq('page_id', pageId))
+      const r = await db.from('page_shares').insert({ page_id: pageId })
+      if (r.error?.code !== '23505') unwrap(r) // 다른 창에서 이미 켰으면 그대로 둔다
+    },
+    async renewShare(pageId) {
+      changed(unwrap(await db.from('page_shares').update({ renewed_at: new Date().toISOString() }).eq('page_id', pageId).select('page_id')))
+    },
+    async openShared(token) {
+      return (await call('share', { token }, (await db.auth.getSession()).data.session?.access_token)) as SharedPage
+    },
+
     async uploadImage(file) {
       checkImage(file)
       const path = `${crypto.randomUUID()}.${IMAGE_TYPES[file.type]}`
@@ -154,6 +180,15 @@ export function createSupabaseStore(): Store {
     async removeMember(userId) {
       changed(unwrap(await db.from('members').delete().eq('user_id', userId).select('user_id')))
     },
+    async requests() {
+      return unwrap(await db.from('join_requests').select('user_id,email,display_name,created_at').order('created_at').returns<JoinRequest[]>())
+    },
+    async approve(userId, role) {
+      changed(unwrap(await db.from('join_requests').update({ approved_role: role }).eq('user_id', userId).select('user_id')))
+    },
+    async reject(userId) {
+      changed(unwrap(await db.from('join_requests').delete().eq('user_id', userId).select('user_id')))
+    },
     async invites() {
       return unwrap(
         await db.from('invites').select('id,kind,role,target_user,label,created_at,expires_at,used_at,revoked_at')
@@ -171,7 +206,7 @@ export function createSupabaseStore(): Store {
     async revokeInvite(id) {
       changed(unwrap(await db.from('invites').update({ revoked_at: new Date().toISOString() }).eq('id', id).select('id')))
     },
-    peekInvite: (token) => invite({ action: 'peek', token }),
-    acceptInvite: async (p) => void (await invite({ action: 'accept', ...p })),
+    peekInvite: (token) => call('invite', { action: 'peek', token }),
+    acceptInvite: async (p) => void (await call('invite', { action: 'accept', ...p })),
   }
 }

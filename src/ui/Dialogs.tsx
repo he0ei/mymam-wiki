@@ -1,6 +1,6 @@
 import { Copy } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { ROLE_NAME, type Hit, type Invite, type Member, type Role } from '../store/types'
+import { ROLE_NAME, type Hit, type Invite, type JoinRequest, type Member, type Role } from '../store/types'
 import { ancestors } from '../store/tree'
 import { go, titleOf, useWiki, when, wiki } from '../wiki'
 import { Modal } from './common'
@@ -70,8 +70,24 @@ export function TrashDialog({ onClose }: { onClose: () => void }) {
 
 const inviteUrl = (token: string) => `${location.origin}${location.pathname}#/invite/${token}`
 
+/** 권한은 미리 골라 두지 않는다. 소유자가 직접 골라야 승인할 수 있다. */
+function Request({ r, busy, act }: { r: JoinRequest; busy: boolean; act: (job: () => Promise<unknown>) => Promise<void> }) {
+  const [role, setRole] = useState<'' | 'editor' | 'viewer'>('')
+  return (
+    <div className="line">
+      <span className="line-main"><b>{r.display_name}</b><small>{r.email}</small><small>{when(r.created_at)} 신청</small></span>
+      <select className="field small" value={role} disabled={busy} aria-label={`${r.display_name} 승인 권한`} onChange={(e) => setRole(e.target.value as typeof role)}>
+        <option value="" disabled>권한 선택</option><option value="viewer">{ROLE_NAME.viewer}</option><option value="editor">{ROLE_NAME.editor}</option>
+      </select>
+      <button type="button" className="btn primary" disabled={busy || !role} onClick={() => role && void act(async () => { await wiki.store.approve(r.user_id, role); wiki.toast(`${r.display_name}님을 ${ROLE_NAME[role]} 권한으로 승인했습니다.`) })}>승인</button>
+      <button type="button" className="btn danger" disabled={busy} onClick={() => confirm(`${r.display_name}님의 신청을 거절할까요? 신청과 계정이 삭제됩니다.`) && void act(() => wiki.store.reject(r.user_id))}>거절</button>
+    </div>
+  )
+}
+
 export function MembersDialog({ onClose }: { onClose: () => void }) {
   const me = useWiki((s) => s.me)!
+  const requests = useWiki((s) => s.requests)
   const [members, setMembers] = useState<Member[] | null>(null)
   const [invites, setInvites] = useState<Invite[]>([])
   const [role, setRole] = useState<Role>('editor')
@@ -80,8 +96,8 @@ export function MembersDialog({ onClose }: { onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const out = useRef<HTMLInputElement>(null)
   const load = () => wiki.run(async () => {
-    const [m, i] = await Promise.all([wiki.store.members(), wiki.store.invites()])
-    setMembers(m); setInvites(i)
+    const [m, i, requests] = await Promise.all([wiki.store.members(), wiki.store.invites(), wiki.store.requests()])
+    setMembers(m); setInvites(i); wiki.set({ requests })
   }, '멤버를 불러오지 못했습니다.')
   useEffect(() => void load(), [])
   const act = async (job: () => Promise<unknown>) => { setBusy(true); await wiki.run(job); await load(); setBusy(false) }
@@ -92,6 +108,12 @@ export function MembersDialog({ onClose }: { onClose: () => void }) {
   const nameOf = (id: string | null) => members?.find((m) => m.user_id === id)?.display_name ?? ''
   return (
     <Modal title="멤버 관리" onClose={onClose} className="members-modal">
+      <section>
+        <h3>가입 신청{requests.length > 0 && ` ${requests.length}건`}</h3>
+        {requests.length > 0 && <p className="notice">이메일은 본인 확인이 되지 않았습니다. 신청한 사람이 맞는지 직접 확인한 뒤 승인해 주세요.</p>}
+        {requests.map((r) => <Request key={r.user_id} r={r} busy={busy} act={act} />)}
+        {!requests.length && <p className="muted">기다리는 신청이 없습니다.</p>}
+      </section>
       <section>
         <h3>초대 링크 만들기</h3>
         <form className="invite-form" onSubmit={(e) => { e.preventDefault(); void make({ role, label: label.trim() }, `${ROLE_NAME[role]} 권한 초대 링크입니다. 7일 안에 한 번만 쓸 수 있습니다.`) }}>

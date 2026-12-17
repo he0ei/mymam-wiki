@@ -139,7 +139,7 @@ h1,.title{font-size:36px;line-height:48px;font-weight:700;margin:0}
 .doc .tag{margin-right:2px}
 .doc ol[data-variant=legend]{list-style:none;padding:0;counter-reset:legend}
 .doc ol[data-variant=legend]>li{position:relative;padding-left:28px;margin:8px 0;counter-increment:legend}
-.doc ol[data-variant=legend]>li::before{content:counter(legend);position:absolute;left:0;top:2px;width:20px;height:20px;border-radius:50%;background:#e53935;color:#fff;font-size:12px;line-height:20px;font-weight:700;text-align:center}
+.doc ol[data-variant=legend]>li::before{content:counter(legend);position:absolute;left:0;top:2px;width:20px;height:20px;border-radius:50%;background:#785186;color:#fff;font-size:12px;line-height:20px;font-weight:700;text-align:center}
 .doc ul[data-type=taskList]{list-style:none;padding:0}
 .doc ul[data-type=taskList] ul[data-type=taskList]{padding-left:28px}
 .doc ul[data-type=taskList]>li{display:flex;gap:8px;align-items:flex-start;margin:0;padding:6px 0}
@@ -287,6 +287,26 @@ dialog{color:inherit}
 .gate label{font-size:14px;line-height:20px;font-weight:500;display:grid;gap:6px}
 .gate .field{height:48px;font-size:16px;font-weight:400}
 
+.gate-alt{border-top:1px solid var(--line);padding-top:16px;margin-bottom:20px}
+.gate-alt p{margin:0 0 12px}
+
+/* 공유와 가입 신청 */
+.count{margin-left:auto;min-width:20px;padding:0 6px;border-radius:10px;background:var(--p);color:#fff;font-size:12px;line-height:20px;font-weight:600;text-align:center}
+.notice{margin:0 0 8px;padding:10px 12px;border-radius:6px;background:var(--yl);color:var(--y);font-size:14px;line-height:22px}
+.shared-mark{display:grid;color:var(--p);margin-left:auto}
+.row a .shared-mark{flex:none}
+.share-badge{background:var(--ps);color:var(--p);flex:none}
+.share-btn{min-height:32px;padding:0 10px;color:var(--ink)}
+a.btn{text-decoration:none;color:var(--ink)}
+.switch{display:flex;gap:12px;align-items:flex-start;font-size:14px;line-height:22px;cursor:pointer}
+.switch span{display:grid}
+.switch input{appearance:none;flex:none;width:36px;height:20px;margin:1px 0;border-radius:10px;background:#757575;cursor:pointer;transition:background .15s}
+.switch input::before{content:"";display:block;width:16px;height:16px;margin:2px;border-radius:50%;background:#fff;transition:transform .15s}
+.switch input:checked{background:var(--p)}.switch input:checked::before{transform:translateX(16px)}
+.switch input:disabled{opacity:.6}
+.made>.link{margin-top:12px;font-size:14px}
+.share-notes{margin:16px 0 0;padding-left:20px;font-size:14px;line-height:22px;color:var(--sub)}
+
 @media(max-width:1199px){main{padding-inline:56px}}
 @media(max-width:900px){
 .app{grid-template-columns:minmax(0,1fr)}
@@ -315,6 +335,7 @@ main{padding-inline:20px}
 .flow-step:not(:last-child)::after{right:auto;left:50%;top:auto;bottom:-29px;margin:0 0 0 -10px;transform:rotate(90deg)}
 .doc table{min-width:520px}
 .save:not(.error):not(.conflict){padding:0 4px}
+.share-badge span,.share-btn span{display:none}.share-badge{padding:0 6px}.share-btn{padding:0 8px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media print{aside,.top,.handle,.foot{display:none!important}.app{display:block}main{padding:0}}

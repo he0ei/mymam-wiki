@@ -1,6 +1,8 @@
 // 개발 전용 인메모리 저장소. main.tsx 가 import.meta.env.DEV 일 때만 불러오므로 배포 빌드에는 들어가지 않는다.
 // 주소 예: http://localhost:5199/mymam-wiki/?role=viewer
-import { checkImage, UserError, type Invite, type Member, type Page, type Role, type Store, type Version, type Draft } from './types'
+import { checkImage, UserError, type Invite, type JoinRequest, type Member, type Page, type Role, type Store, type Version, type Draft } from './types'
+
+import { handle } from '../../supabase/functions/share/handler'
 
 export const DEMO_MARK = 'mymam-wiki-in-memory-demo-store'
 const seeds = import.meta.glob<{ default: any[] }>('../../.local/seed.json', { eager: true })
@@ -10,7 +12,8 @@ const wait = () => new Promise((r) => setTimeout(r, 120))
 const clone = <T,>(x: T): T => structuredClone(x)
 
 export function createMemoryStore(): Store {
-  const role = (new URLSearchParams(location.search).get('role') ?? 'owner') as Role
+  const query = new URLSearchParams(location.search)
+  const role = (query.get('role') ?? 'owner') as Role
   const now = () => new Date().toISOString()
   const meta = { trashed_at: null, updated_at: now(), updated_by_name: null, version: 1, props: [] }
   const sample: Page[] = [
@@ -32,13 +35,22 @@ export function createMemoryStore(): Store {
   let invites: Invite[] = []
   const blobs = new Map<string, string>()
   let failing = false
-  let signedIn = !new URLSearchParams(location.search).has('login')
+  let signedIn = !query.has('login')
+  // ?pending 승인 대기, ?outsider 멤버 아님, ?requests 가입 신청 두 건, ?shared 홈 공유
+  let standing: 'member' | 'pending' | 'outsider' = query.has('pending') ? 'pending' : query.has('outsider') ? 'outsider' : 'member'
+  let requests: JoinRequest[] = query.has('requests') ? ['가람', '나래'].map((n, i) => ({ user_id: 'r' + i, email: `r${i}@example.test`, display_name: n, created_at: now() })) : []
+  const tokens = new Map<string, string>(query.has('shared') ? [[pages[0].id, 'demo'.padEnd(43, 's')]] : [])
+  const newToken = () => (crypto.randomUUID() + crypto.randomUUID()).replaceAll('-', '').slice(0, 43)
+  const ownerOnly = () => { if (role !== 'owner') throw new UserError('이 작업을 할 권한이 없습니다.') }
   const find = (id: string) => pages.find((p) => p.id === id) ?? (() => { throw new UserError('페이지를 찾을 수 없습니다.') })()
   const write = () => {
     if (failing) throw new Error('offline')
     if (role === 'viewer') throw new UserError('이 작업을 할 권한이 없습니다.')
   }
   const demo = {
+    tokens,
+    stand: (s: typeof standing) => (standing = s),
+    get members() { return members },
     mark: DEMO_MARK,
     pages,
     fail: (on: boolean) => (failing = on),
@@ -57,7 +69,33 @@ export function createMemoryStore(): Store {
     onSignedOut() {},
     async signIn() { await wait(); signedIn = true },
     async signOut() { signedIn = false },
-    me: async () => members[0],
+    me: async () => (signedIn && standing === 'member' ? members[0] : null),
+    waiting: async () => signedIn && standing === 'pending',
+    async signUp() { await wait(); standing = 'pending' },
+    shares: async () => [...tokens.keys()],
+    async shareToken(id) { ownerOnly(); return tokens.get(id) ?? null },
+    async setShare(id, on) { await wait(); ownerOnly(); if (on) tokens.set(id, newToken()); else tokens.delete(id) },
+    async renewShare(id) { await wait(); ownerOnly(); tokens.set(id, newToken()) },
+    // 운영과 같은 처리 코드를 지나게 해서 응답에 다른 페이지 정보가 없는지 그대로 본다.
+    async openShared(token) {
+      const res = await handle(new Request('https://x.test', { method: 'POST', body: JSON.stringify({ token }), headers: { authorization: 'Bearer eyJdemo' } }), {
+        getPage: async (t) => {
+          const p = pages.find((x) => tokens.get(x.id) === t)
+          let up: Page | undefined = p
+          while (up && !up.trashed_at) up = pages.find((x) => x.id === up!.parent_id)
+          return { data: p && !up ? { page_id: p.id, ...clone(p) } : null, error: null }
+        },
+        sign: async (paths) => Object.fromEntries(paths.map((x) => [x, blobs.get(x) ?? Object.entries(images).find(([k]) => k.endsWith('/' + x))?.[1] ?? ''])),
+        isMember: async () => signedIn && standing === 'member',
+      })
+      const body = await res.json()
+      ;(demo as any).sharedResponse = body
+      if (!res.ok) throw new UserError('공유가 꺼졌거나 링크가 바뀐 문서입니다. 링크를 보낸 사람에게 새 링크를 요청해 주세요.')
+      return body
+    },
+    requests: async () => clone(requests),
+    async approve(id, r) { await wait(); ownerOnly(); const q = requests.find((x) => x.user_id === id)!; members.push({ ...q, role: r }); requests = requests.filter((x) => x !== q) },
+    async reject(id) { await wait(); ownerOnly(); requests = requests.filter((x) => x.user_id !== id) },
     listPages: async () => clone(pages),
     async getPage(id) { await wait(); return clone(find(id)) },
     async createPage({ draft, ...p }) {

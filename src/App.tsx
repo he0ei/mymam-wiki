@@ -2,15 +2,17 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { buildTree } from './store/tree'
 import { savers, useHash, useWiki, wiki } from './wiki'
 import { MembersDialog, SearchDialog, TrashDialog } from './ui/Dialogs'
-import { InviteScreen, Login, NoAccess } from './ui/Gate'
+import { Entrance, InviteScreen, NoAccess, Waiting } from './ui/Gate'
 import { PageView } from './ui/PageView'
+import { SharedScreen } from './ui/Shared'
 import { createPage, Sidebar } from './ui/Sidebar'
 
-type Phase = 'loading' | 'login' | 'none' | 'ready' | 'error'
+type Phase = 'loading' | 'login' | 'pending' | 'none' | 'ready' | 'error'
 
 export function App() {
   const hash = useHash()
   const invite = /^#\/invite\/([A-Za-z0-9_-]+)$/.exec(hash)?.[1]
+  const shared = /^#\/s\/([A-Za-z0-9_-]+)$/.exec(hash)?.[1]
   const [phase, setPhase] = useState<Phase>('loading')
   const toast = useWiki((s) => s.toast)
 
@@ -18,30 +20,44 @@ export function App() {
     try {
       if (!(await wiki.store.signedIn())) return setPhase('login')
       const me = await wiki.store.me()
-      if (!me) return setPhase('none')
+      if (!me) {
+        const waiting = await wiki.store.waiting()
+        wiki.clear() // 화면 전환과 같은 순간에 비워야 열려 있던 화면이 빈 상태를 읽지 않는다
+        return setPhase(waiting ? 'pending' : 'none')
+      }
       wiki.set({ me })
       await wiki.refresh()
       setPhase('ready')
     } catch { setPhase('error') }
   }, [])
-  useEffect(() => { void boot(); wiki.store.onSignedOut(() => { savers.clear(); wiki.set({ me: null, pages: [] }); setPhase('login') }) }, [boot])
+  useEffect(() => { void boot(); wiki.store.onSignedOut(() => { wiki.clear(); setPhase('login') }) }, [boot])
+  // 승인을 기다리는 동안 주기적으로 확인해, 승인되면 바로 들어간다.
+  useEffect(() => {
+    if (phase !== 'pending') return
+    const check = () => { if (!document.hidden) void boot() }
+    const t = setInterval(check, 20_000)
+    addEventListener('focus', check)
+    return () => { clearInterval(t); removeEventListener('focus', check) }
+  }, [phase, boot])
 
   const signOut = async () => {
     await Promise.all([...savers.values()].map((s) => s.flush()))
     if ([...savers.values()].some((s) => s.pending) && !confirm('저장하지 못한 내용이 있습니다. 로그아웃하면 사라집니다. 로그아웃할까요?')) return
     savers.clear()
     await wiki.store.signOut()
-    wiki.set({ me: null, pages: [] })
+    wiki.clear()
     setPhase('login')
   }
 
   return (
     <>
-      {invite ? <InviteScreen token={invite} onDone={() => { setPhase('loading'); void boot() }} />
-        : phase === 'login' ? <Login onDone={() => { setPhase('loading'); void boot() }} />
+      {shared ? <SharedScreen key={shared} token={shared} />
+        : invite ? <InviteScreen token={invite} onDone={() => { setPhase('loading'); void boot() }} />
+        : phase === 'login' ? <Entrance onDone={() => { setPhase('loading'); void boot() }} />
+        : phase === 'pending' ? <Waiting onCheck={boot} onSignOut={() => void signOut()} />
         : phase === 'none' ? <NoAccess onSignOut={() => void signOut()} />
         : phase === 'error' ? <div className="empty-state full"><p>위키를 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.</p><button type="button" className="btn" onClick={() => { setPhase('loading'); void boot() }}>다시 불러오기</button></div>
-        : phase === 'ready' ? <Workspace hash={hash} onSignOut={() => void signOut()} onLost={() => setPhase('none')} />
+        : phase === 'ready' ? <Workspace hash={hash} onSignOut={() => void signOut()} onLost={() => void boot()} />
         : <div className="empty-state full muted">불러오는 중입니다.</div>}
       <div className="toast-wrap" role="status" aria-live="polite">{toast && <div className="toast">{toast.text}</div>}</div>
     </>

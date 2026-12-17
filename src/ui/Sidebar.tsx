@@ -1,4 +1,4 @@
-import { ChevronRight, Ellipsis, LogOut, Plus, Search, Trash2, Users } from 'lucide-react'
+import { ChevronRight, Ellipsis, Link2, LogOut, Plus, Search, Trash2, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ROLE_NAME, type PageMeta } from '../store/types'
 import { ancestors, buildTree, flatten, isInside, positionAt, type Node } from '../store/tree'
@@ -50,6 +50,8 @@ type Drop = { id: string; zone: 'before' | 'inside' | 'after' } | null
 export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { current: string; onSearch: () => void; onMembers: () => void; onTrash: () => void; onSignOut: () => void }) {
   const pages = useWiki((s) => s.pages)
   const me = useWiki((s) => s.me)!
+  const shares = useWiki((s) => s.shares)
+  const requests = useWiki((s) => s.requests)
   const edit = wiki.canEdit
   const tree = useMemo(() => buildTree(pages), [pages])
   const [open, setOpen] = useState(readOpen)
@@ -95,7 +97,7 @@ export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { 
               onBlur={(e) => { setRenaming(null); void renamePage(n, e.target.value.trim()) }}
               onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = n.title; e.currentTarget.blur() } }} />
           ) : (
-            <a href={pageHref(n.id)} draggable={false} aria-current={n.id === current ? 'page' : undefined} onDoubleClick={() => edit && setRenaming(n.id)}><Icon name={n.icon} /><span>{titleOf(n)}</span></a>
+            <a href={pageHref(n.id)} draggable={false} aria-current={n.id === current ? 'page' : undefined} onDoubleClick={() => edit && setRenaming(n.id)}><Icon name={n.icon} /><span>{titleOf(n)}</span>{shares.includes(n.id) && <i className="shared-mark" role="img" aria-label="링크 공유 중" title="링크 공유 중"><Link2 size={14} /></i>}</a>
           )}
           {edit && renaming !== n.id && (
             <span className="row-tools">
@@ -128,7 +130,7 @@ export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { 
       <nav className="tree" aria-label="페이지"><ul>{tree.map((n) => row(n, tree, 0))}</ul>{!tree.length && <p className="muted pad">아직 페이지가 없습니다.</p>}</nav>
       <div className="side-foot">
         {edit && <button type="button" onClick={onTrash}><Trash2 size={18} />휴지통</button>}
-        {me.role === 'owner' && <button type="button" onClick={onMembers}><Users size={18} />멤버 관리</button>}
+        {me.role === 'owner' && <button type="button" onClick={onMembers}><Users size={18} />멤버 관리{requests.length > 0 && <span className="count" aria-label={`가입 신청 ${requests.length}건`}>{requests.length}</span>}</button>}
         <div className="who"><span><b>{me.display_name}</b><small>{ROLE_NAME[me.role]}</small></span><button type="button" className="icon-btn" aria-label="로그아웃" title="로그아웃" onClick={onSignOut}><LogOut size={18} /></button></div>
       </div>
       {moving && (
