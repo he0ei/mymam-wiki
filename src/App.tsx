@@ -1,0 +1,101 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { buildTree } from './store/tree'
+import { savers, useHash, useWiki, wiki } from './wiki'
+import { MembersDialog, SearchDialog, TrashDialog } from './ui/Dialogs'
+import { InviteScreen, Login, NoAccess } from './ui/Gate'
+import { PageView } from './ui/PageView'
+import { createPage, Sidebar } from './ui/Sidebar'
+
+type Phase = 'loading' | 'login' | 'none' | 'ready' | 'error'
+
+export function App() {
+  const hash = useHash()
+  const invite = /^#\/invite\/([A-Za-z0-9_-]+)$/.exec(hash)?.[1]
+  const [phase, setPhase] = useState<Phase>('loading')
+  const toast = useWiki((s) => s.toast)
+
+  const boot = useCallback(async () => {
+    try {
+      if (!(await wiki.store.signedIn())) return setPhase('login')
+      const me = await wiki.store.me()
+      if (!me) return setPhase('none')
+      wiki.set({ me })
+      await wiki.refresh()
+      setPhase('ready')
+    } catch { setPhase('error') }
+  }, [])
+  useEffect(() => { void boot(); wiki.store.onSignedOut(() => { savers.clear(); wiki.set({ me: null, pages: [] }); setPhase('login') }) }, [boot])
+
+  const signOut = async () => {
+    await Promise.all([...savers.values()].map((s) => s.flush()))
+    if ([...savers.values()].some((s) => s.pending) && !confirm('저장하지 못한 내용이 있습니다. 로그아웃하면 사라집니다. 로그아웃할까요?')) return
+    savers.clear()
+    await wiki.store.signOut()
+    wiki.set({ me: null, pages: [] })
+    setPhase('login')
+  }
+
+  return (
+    <>
+      {invite ? <InviteScreen token={invite} onDone={() => { setPhase('loading'); void boot() }} />
+        : phase === 'login' ? <Login onDone={() => { setPhase('loading'); void boot() }} />
+        : phase === 'none' ? <NoAccess onSignOut={() => void signOut()} />
+        : phase === 'error' ? <div className="empty-state full"><p>위키를 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.</p><button type="button" className="btn" onClick={() => { setPhase('loading'); void boot() }}>다시 불러오기</button></div>
+        : phase === 'ready' ? <Workspace hash={hash} onSignOut={() => void signOut()} onLost={() => setPhase('none')} />
+        : <div className="empty-state full muted">불러오는 중입니다.</div>}
+      <div className="toast-wrap" role="status" aria-live="polite">{toast && <div className="toast">{toast.text}</div>}</div>
+    </>
+  )
+}
+
+function Workspace({ hash, onSignOut, onLost }: { hash: string; onSignOut: () => void; onLost: () => void }) {
+  const pages = useWiki((s) => s.pages)
+  const [dialog, setDialog] = useState<'' | 'search' | 'members' | 'trash'>('')
+  const [side, setSide] = useState(false)
+  const aside = useRef<HTMLElement>(null)
+  const inHash = /^#\/p\/([\w-]+)$/.exec(hash)?.[1]
+  const id = inHash ?? buildTree(pages)[0]?.id
+  // 첫 페이지를 주소에 고정한다. 그러지 않으면 순서를 바꿀 때 보던 페이지가 바뀐다.
+  useEffect(() => { if (!inHash && id) location.replace('#/p/' + id) }, [inHash, id])
+
+  useEffect(() => { setSide(false); scrollTo(0, 0) }, [id])
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setDialog('search') }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') { e.preventDefault(); savers.forEach((s) => void s.flush()) }
+      if (e.key === 'Escape') setSide(false)
+    }
+    const leave = (e: BeforeUnloadEvent) => { if ([...savers.values()].some((s) => s.pending)) e.preventDefault() }
+    // 다른 사람의 수정과 내 권한 변화를 주기적으로 확인한다.
+    const check = async () => {
+      if (document.hidden) return
+      try {
+        const me = await wiki.store.me()
+        if (!me) return (await wiki.store.signedIn()) ? onLost() : undefined
+        if (me.role !== wiki.state.me?.role) wiki.set({ me })
+        await wiki.refresh()
+      } catch { /* 잠깐 끊긴 것이면 다음 차례에 다시 확인한다 */ }
+    }
+    const t = setInterval(() => void check(), 20_000)
+    const focus = () => void check()
+    document.addEventListener('keydown', key, true)
+    addEventListener('beforeunload', leave)
+    addEventListener('focus', focus)
+    return () => { clearInterval(t); document.removeEventListener('keydown', key, true); removeEventListener('beforeunload', leave); removeEventListener('focus', focus) }
+  }, [])
+
+  return (
+    <div className="app">
+      <aside ref={aside} className={side ? 'open' : ''}>
+        <Sidebar current={id ?? ''} onSearch={() => { setSide(false); setDialog('search') }} onMembers={() => { setSide(false); setDialog('members') }} onTrash={() => { setSide(false); setDialog('trash') }} onSignOut={onSignOut} />
+      </aside>
+      {side && <button type="button" className="scrim" aria-label="페이지 목록 닫기" onClick={() => setSide(false)} />}
+      <div className="body">
+        {id ? <PageView id={id} onMenu={() => setSide(true)} /> : <div className="empty-state full"><p>아직 페이지가 없습니다.</p>{wiki.canEdit && <button type="button" className="btn primary" onClick={() => void createPage(null)}>첫 페이지 만들기</button>}</div>}
+      </div>
+      {dialog === 'search' && <SearchDialog onClose={() => setDialog('')} />}
+      {dialog === 'members' && <MembersDialog onClose={() => setDialog('')} />}
+      {dialog === 'trash' && <TrashDialog onClose={() => setDialog('')} />}
+    </div>
+  )
+}
