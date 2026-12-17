@@ -293,9 +293,9 @@ dialog{color:inherit}
 /* 공유와 가입 신청 */
 .count{margin-left:auto;min-width:20px;padding:0 6px;border-radius:10px;background:var(--p);color:#fff;font-size:12px;line-height:20px;font-weight:600;text-align:center}
 .notice{margin:0 0 8px;padding:10px 12px;border-radius:6px;background:var(--yl);color:var(--y);font-size:14px;line-height:22px}
-.shared-mark{display:grid;color:var(--p);margin-left:auto}
-.row a .shared-mark{flex:none}
-.share-badge{background:var(--ps);color:var(--p);flex:none}
+.lock-mark{display:grid;color:var(--sub);margin-left:auto}
+.row a .lock-mark{flex:none}
+.share-badge{flex:none}
 .share-btn{min-height:32px;padding:0 10px;color:var(--ink)}
 a.btn{text-decoration:none;color:var(--ink)}
 .switch{display:flex;gap:12px;align-items:flex-start;font-size:14px;line-height:22px;cursor:pointer}
@@ -304,7 +304,9 @@ a.btn{text-decoration:none;color:var(--ink)}
 .switch input::before{content:"";display:block;width:16px;height:16px;margin:2px;border-radius:50%;background:#fff;transition:transform .15s}
 .switch input:checked{background:var(--p)}.switch input:checked::before{transform:translateX(16px)}
 .switch input:disabled{opacity:.6}
-.made>.link{margin-top:12px;font-size:14px}
+.share-state{margin:0 0 12px;font-size:14px;line-height:22px}
+.share-link{display:flex;gap:8px;margin-bottom:20px}.share-link .btn{height:40px}
+.small-title{font-size:20px;line-height:28px;font-weight:600}
 .share-notes{margin:16px 0 0;padding-left:20px;font-size:14px;line-height:22px;color:var(--sub)}
 
 @media(max-width:1199px){main{padding-inline:56px}}

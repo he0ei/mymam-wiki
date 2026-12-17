@@ -1,5 +1,5 @@
 import { createClient, type PostgrestError } from '@supabase/supabase-js'
-import { checkImage, IMAGE_TYPES, UserError, type Hit, type Invite, type JoinRequest, type Member, type Page, type PageMeta, type SharedPage, type Store, type Version } from './types'
+import { checkImage, IMAGE_TYPES, UserError, type Hit, type Invite, type JoinRequest, type Member, type Page, type PageMeta, type PublicPage, type Store, type Version } from './types'
 
 // 공개용(publishable) 키다. 이 키만으로는 아무것도 읽을 수 없고, 권한은 DB 의 RLS 가 정한다.
 const URL = 'https://zbcjubxocqtkykiozfgs.supabase.co'
@@ -16,7 +16,7 @@ const ERRORS: Record<string, string> = {
   BAD_NAME: '이름을 1~40자로 입력해 주세요.',
   ALREADY_MEMBER: '이미 이 위키의 멤버인 이메일입니다. 로그인해 주세요.',
   SIGNUP_LIMITED: '지금은 가입 신청을 더 받을 수 없습니다. 한 시간쯤 뒤에 다시 시도하거나 위키 소유자에게 문의해 주세요.',
-  SHARE_INVALID: '공유가 꺼졌거나 링크가 바뀐 문서입니다. 링크를 보낸 사람에게 새 링크를 요청해 주세요.',
+  NOT_VISIBLE: '없는 문서이거나 멤버만 볼 수 있는 문서입니다. 멤버라면 로그인해 주세요.',
 }
 
 function unwrap<T>(r: { data: T | null; error: PostgrestError | null }): T {
@@ -47,12 +47,12 @@ export function createSupabaseStore(): Store {
   const db = createClient(URL, KEY, { auth: { detectSessionInUrl: false, storageKey: 'mymam-wiki-auth' } })
   const urls = new Map<string, { url: Promise<string>; until: number }>()
 
-  async function call(name: 'invite' | 'signup' | 'share', body: object, jwt?: string) {
+  async function call(name: 'invite' | 'signup' | 'share', body: object) {
     let res: Response
     try {
       res = await fetch(URL + '/functions/v1/' + name, {
         method: 'POST',
-        headers: { 'content-type': 'application/json', apikey: KEY, ...(jwt && { authorization: `Bearer ${jwt}` }) },
+        headers: { 'content-type': 'application/json', apikey: KEY },
         body: JSON.stringify(body),
       })
     } catch {
@@ -132,23 +132,15 @@ export function createSupabaseStore(): Store {
       return unwrap(await db.from('page_versions').select('title,icon,props,content').eq('id', id).single())
     },
 
-    async shares() {
-      return unwrap(await db.from('page_shares').select('page_id').returns<{ page_id: string }[]>()).map((r) => r.page_id)
+    async memberOnly() {
+      return unwrap(await db.from('member_only_pages').select('page_id').returns<{ page_id: string }[]>()).map((r) => r.page_id)
     },
-    async shareToken(pageId) {
-      return unwrap(await db.from('share_tokens').select('token').eq('page_id', pageId).maybeSingle<{ token: string }>())?.token ?? null
+    async setMemberOnly(pageId, on) {
+      if (!on) return changed(unwrap(await db.from('member_only_pages').delete().eq('page_id', pageId).select('page_id')))
+      const r = await db.from('member_only_pages').insert({ page_id: pageId })
+      if (r.error?.code !== '23505') unwrap(r) // 다른 창에서 이미 바꿨으면 그대로 둔다
     },
-    async setShare(pageId, on) {
-      if (!on) return void unwrap(await db.from('page_shares').delete().eq('page_id', pageId))
-      const r = await db.from('page_shares').insert({ page_id: pageId })
-      if (r.error?.code !== '23505') unwrap(r) // 다른 창에서 이미 켰으면 그대로 둔다
-    },
-    async renewShare(pageId) {
-      changed(unwrap(await db.from('page_shares').update({ renewed_at: new Date().toISOString() }).eq('page_id', pageId).select('page_id')))
-    },
-    async openShared(token) {
-      return (await call('share', { token }, (await db.auth.getSession()).data.session?.access_token)) as SharedPage
-    },
+    openPublic: (pageId) => call('share', { page: pageId }) as Promise<PublicPage>,
 
     async uploadImage(file) {
       checkImage(file)

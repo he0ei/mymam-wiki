@@ -1,10 +1,9 @@
-// 공유 링크로 문서 하나만 읽어 준다. 다른 페이지의 제목·ID, 수정한 사람, 버전 기록은 응답에 넣지 않는다.
+// 로그인하지 않은 사람에게 문서 하나를 읽어 준다. 문서 ID 를 알아야 하고 목록은 없다. 다른 페이지의 제목·ID, 수정한 사람, 버전 기록은 응답에 넣지 않는다.
 
 export type Deps = {
-  getPage: (token: string) => Promise<{ data: { page_id: string; title: string; icon: string; props: unknown; content: any } | null; error: unknown }>
+  getPage: (id: string) => Promise<{ data: { title: string; icon: string; props: unknown; content: any } | null; error: unknown }>
   /** 경로별 짧은 서명 주소 */
   sign: (paths: string[], seconds: number) => Promise<Record<string, string>>
-  isMember: (jwt: string) => Promise<boolean>
 }
 
 export const ORIGIN = 'https://he0ei.github.io'
@@ -22,8 +21,8 @@ const headers = {
 const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers })
 const fail = (status: number, code: string) => reply(status, { error: code })
 
-// 위키 안쪽 주소(#/p/, #/s/, #/invite/). 글자로 적혀 있어도 뒤의 ID·토큰을 지운다.
-const INNER = /(#|%23)(\/|%2f)(p|s|invite)(\/|%2f)[\w-]+/gi
+// 위키 안쪽 주소(#/p/, #/invite/). 글자로 적혀 있어도 뒤의 ID·토큰을 지운다.
+const INNER = /(#|%23)(\/|%2f)(p|invite)(\/|%2f)[\w-]+/gi
 const clean = (s: string) => s.replace(INNER, '#/비공개')
 
 /** 본문에서 다른 페이지로 이어지는 정보를 지우고, 쓰는 이미지 경로를 모은다 */
@@ -46,26 +45,24 @@ export function redact(x: any, images: Set<string>): any {
 export async function handle(req: Request, deps: Deps): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers })
   if (req.method !== 'POST') return fail(405, 'METHOD')
-  let token: unknown
+  let id: unknown
   try {
     const raw = await req.text()
     if (raw.length > 500) return fail(413, 'TOO_LARGE')
-    token = JSON.parse(raw)?.token
+    id = JSON.parse(raw)?.page
   } catch {
     return fail(400, 'BAD_REQUEST')
   }
-  if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token)) return fail(404, 'SHARE_INVALID')
-  const { data: page, error } = await deps.getPage(token)
+  // 없는 문서, 멤버 전용, 휴지통, 형식이 틀린 ID 는 모두 같은 응답이다.
+  if (typeof id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id)) return fail(404, 'NOT_VISIBLE')
+  const { data: page, error } = await deps.getPage(id)
   if (error) return fail(500, 'SERVER')
-  if (!page) return fail(404, 'SHARE_INVALID')
+  if (!page) return fail(404, 'NOT_VISIBLE')
 
   const paths = new Set<string>()
   const body: Record<string, unknown> = {
     title: clean(page.title), icon: page.icon, props: redact(page.props, new Set()), content: redact(page.content, paths),
   }
   body.images = paths.size ? await deps.sign([...paths], IMAGE_SECONDS) : {}
-  // 멤버에게만 원래 페이지로 가는 길을 알려 준다.
-  const jwt = /^Bearer (eyJ\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1]
-  if (jwt && (await deps.isMember(jwt))) body.page_id = page.page_id
   return reply(200, body)
 }

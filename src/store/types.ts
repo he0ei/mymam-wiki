@@ -45,8 +45,8 @@ export type Invite = {
 export type Hit = { id: string; title: string; icon: string; snippet: string }
 export type SaveResult = { ok: true; page: PageMeta } | { ok: false; remote: Page }
 export type JoinRequest = { user_id: string; email: string; display_name: string; created_at: string }
-/** 공유 링크로 받은 문서. page_id 는 멤버에게만 온다. */
-export type SharedPage = Draft & { images: Record<string, string>; page_id?: string }
+/** 로그인 없이 받은 문서 */
+export type PublicPage = Draft & { images: Record<string, string> }
 export type InviteInfo = { kind: 'invite' | 'reset'; role: Role | null; email: string | null; expires_at: string }
 
 /** 화면에 그대로 보여 줄 수 있는 오류 */
@@ -74,13 +74,10 @@ export interface Store {
   versions(pageId: string): Promise<Version[]>
   getVersion(id: number): Promise<Draft>
 
-  /** 공유 중인 페이지 ID */
-  shares(): Promise<string[]>
-  /** 공유 토큰. 소유자만 읽을 수 있고, 꺼져 있으면 null */
-  shareToken(pageId: string): Promise<string | null>
-  setShare(pageId: string, on: boolean): Promise<void>
-  renewShare(pageId: string): Promise<void>
-  openShared(token: string): Promise<SharedPage>
+  /** 멤버만 볼 수 있게 한 페이지 ID. 나머지는 주소를 아는 사람이면 볼 수 있다. */
+  memberOnly(): Promise<string[]>
+  setMemberOnly(pageId: string, on: boolean): Promise<void>
+  openPublic(pageId: string): Promise<PublicPage>
 
   uploadImage(file: File): Promise<string>
   imageUrl(path: string): Promise<string>

@@ -36,11 +36,10 @@ export function createMemoryStore(): Store {
   const blobs = new Map<string, string>()
   let failing = false
   let signedIn = !query.has('login')
-  // ?pending 승인 대기, ?outsider 멤버 아님, ?requests 가입 신청 두 건, ?shared 홈 공유
+  // ?pending 승인 대기, ?outsider 멤버 아님, ?requests 가입 신청 두 건, ?hidden 홈은 멤버만
   let standing: 'member' | 'pending' | 'outsider' = query.has('pending') ? 'pending' : query.has('outsider') ? 'outsider' : 'member'
   let requests: JoinRequest[] = query.has('requests') ? ['가람', '나래'].map((n, i) => ({ user_id: 'r' + i, email: `r${i}@example.test`, display_name: n, created_at: now() })) : []
-  const tokens = new Map<string, string>(query.has('shared') ? [[pages[0].id, 'demo'.padEnd(43, 's')]] : [])
-  const newToken = () => (crypto.randomUUID() + crypto.randomUUID()).replaceAll('-', '').slice(0, 43)
+  const hidden = new Set<string>(query.has('hidden') ? [pages[0].id] : [])
   const ownerOnly = () => { if (role !== 'owner') throw new UserError('이 작업을 할 권한이 없습니다.') }
   const find = (id: string) => pages.find((p) => p.id === id) ?? (() => { throw new UserError('페이지를 찾을 수 없습니다.') })()
   const write = () => {
@@ -48,7 +47,7 @@ export function createMemoryStore(): Store {
     if (role === 'viewer') throw new UserError('이 작업을 할 권한이 없습니다.')
   }
   const demo = {
-    tokens,
+    hidden,
     stand: (s: typeof standing) => (standing = s),
     get members() { return members },
     mark: DEMO_MARK,
@@ -72,25 +71,22 @@ export function createMemoryStore(): Store {
     me: async () => (signedIn && standing === 'member' ? members[0] : null),
     waiting: async () => signedIn && standing === 'pending',
     async signUp() { await wait(); standing = 'pending' },
-    shares: async () => [...tokens.keys()],
-    async shareToken(id) { ownerOnly(); return tokens.get(id) ?? null },
-    async setShare(id, on) { await wait(); ownerOnly(); if (on) tokens.set(id, newToken()); else tokens.delete(id) },
-    async renewShare(id) { await wait(); ownerOnly(); tokens.set(id, newToken()) },
+    memberOnly: async () => [...hidden],
+    async setMemberOnly(id, on) { await wait(); ownerOnly(); if (on) hidden.add(id); else hidden.delete(id) },
     // 운영과 같은 처리 코드를 지나게 해서 응답에 다른 페이지 정보가 없는지 그대로 본다.
-    async openShared(token) {
-      const res = await handle(new Request('https://x.test', { method: 'POST', body: JSON.stringify({ token }), headers: { authorization: 'Bearer eyJdemo' } }), {
-        getPage: async (t) => {
-          const p = pages.find((x) => tokens.get(x.id) === t)
+    async openPublic(id) {
+      const res = await handle(new Request('https://x.test', { method: 'POST', body: JSON.stringify({ page: id }) }), {
+        getPage: async (i) => {
+          const p = hidden.has(i) ? undefined : pages.find((x) => x.id === i)
           let up: Page | undefined = p
           while (up && !up.trashed_at) up = pages.find((x) => x.id === up!.parent_id)
-          return { data: p && !up ? { page_id: p.id, ...clone(p) } : null, error: null }
+          return { data: p && !up ? clone(p) : null, error: null }
         },
         sign: async (paths) => Object.fromEntries(paths.map((x) => [x, blobs.get(x) ?? Object.entries(images).find(([k]) => k.endsWith('/' + x))?.[1] ?? ''])),
-        isMember: async () => signedIn && standing === 'member',
       })
       const body = await res.json()
-      ;(demo as any).sharedResponse = body
-      if (!res.ok) throw new UserError('공유가 꺼졌거나 링크가 바뀐 문서입니다. 링크를 보낸 사람에게 새 링크를 요청해 주세요.')
+      ;(demo as any).response = body
+      if (!res.ok) throw new UserError('없는 문서이거나 멤버만 볼 수 있는 문서입니다. 멤버라면 로그인해 주세요.')
       return body
     },
     requests: async () => clone(requests),

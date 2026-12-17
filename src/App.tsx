@@ -4,7 +4,7 @@ import { savers, useHash, useWiki, wiki } from './wiki'
 import { MembersDialog, SearchDialog, TrashDialog } from './ui/Dialogs'
 import { Entrance, InviteScreen, NoAccess, Waiting } from './ui/Gate'
 import { PageView } from './ui/PageView'
-import { SharedScreen } from './ui/Shared'
+import { PublicScreen } from './ui/Public'
 import { createPage, Sidebar } from './ui/Sidebar'
 
 type Phase = 'loading' | 'login' | 'pending' | 'none' | 'ready' | 'error'
@@ -12,7 +12,9 @@ type Phase = 'loading' | 'login' | 'pending' | 'none' | 'ready' | 'error'
 export function App() {
   const hash = useHash()
   const invite = /^#\/invite\/([A-Za-z0-9_-]+)$/.exec(hash)?.[1]
-  const shared = /^#\/s\/([A-Za-z0-9_-]+)$/.exec(hash)?.[1]
+  const doc = /^#\/p\/([\w-]+)$/.exec(hash)?.[1]
+  // 문서를 보다가 누른 로그인·회원가입. 주소는 그대로라 로그인하면 보던 문서로 돌아온다.
+  const [gate, setGate] = useState<'login' | 'signup' | null>(null)
   const [phase, setPhase] = useState<Phase>('loading')
   const toast = useWiki((s) => s.toast)
 
@@ -40,6 +42,8 @@ export function App() {
     return () => { clearInterval(t); removeEventListener('focus', check) }
   }, [phase, boot])
 
+  useEffect(() => setGate(null), [hash])
+
   const signOut = async () => {
     await Promise.all([...savers.values()].map((s) => s.flush()))
     if ([...savers.values()].some((s) => s.pending) && !confirm('저장하지 못한 내용이 있습니다. 로그아웃하면 사라집니다. 로그아웃할까요?')) return
@@ -49,11 +53,13 @@ export function App() {
     setPhase('login')
   }
 
+  const enter = () => { setGate(null); setPhase('loading'); void boot() }
   return (
     <>
-      {shared ? <SharedScreen key={shared} token={shared} />
-        : invite ? <InviteScreen token={invite} onDone={() => { setPhase('loading'); void boot() }} />
-        : phase === 'login' ? <Entrance onDone={() => { setPhase('loading'); void boot() }} />
+      {invite ? <InviteScreen token={invite} onDone={() => { setPhase('loading'); void boot() }} />
+        : phase === 'login' && gate ? <Entrance start={gate} onDone={enter} onBack={() => setGate(null)} />
+        : doc && (phase === 'login' || phase === 'pending' || phase === 'none') ? <PublicScreen key={doc} id={doc} who={phase} onGate={setGate} onSignOut={() => void signOut()} />
+        : phase === 'login' ? <Entrance onDone={enter} />
         : phase === 'pending' ? <Waiting onCheck={boot} onSignOut={() => void signOut()} />
         : phase === 'none' ? <NoAccess onSignOut={() => void signOut()} />
         : phase === 'error' ? <div className="empty-state full"><p>위키를 불러오지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.</p><button type="button" className="btn" onClick={() => { setPhase('loading'); void boot() }}>다시 불러오기</button></div>

@@ -8,7 +8,7 @@ const rules = [
   [/sb_secret_[A-Za-z0-9_-]{10,}/, 'Supabase 비밀 키'],
   [/eyJ[A-Za-z0-9_-]{15,}\.eyJ[A-Za-z0-9_-]{15,}\.[A-Za-z0-9_-]{15,}/, 'JWT 키'],
   [/gh[pousr]_[A-Za-z0-9]{20,}/, 'GitHub 토큰'],
-  [/#\/(invite|s)\/[A-Za-z0-9_-]{43}/, '초대·공유 링크'],
+  [/#\/invite\/[A-Za-z0-9_-]{43}/, '초대 링크'],
   [/[A-Za-z0-9._%+-]+@(?!users\.noreply\.github\.com|anthropic\.com|[a-z.]*\.test\b|t\.test\b|example\.)[A-Za-z0-9-]+\.(com|net|org|kr|co\.kr|io)\b/, '이메일'],
 ]
 // 위키 본문이 섞였는지: 로컬 원본이 있으면 12자 넘는 문장을 모두 대조한다.

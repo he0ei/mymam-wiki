@@ -1,4 +1,4 @@
-import { ChevronRight, Ellipsis, Link2, LogOut, Plus, Search, Trash2, Users } from 'lucide-react'
+import { ChevronRight, Ellipsis, Lock, LogOut, Plus, Search, Trash2, Users } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { ROLE_NAME, type PageMeta } from '../store/types'
 import { ancestors, buildTree, flatten, isInside, positionAt, type Node } from '../store/tree'
@@ -50,7 +50,7 @@ type Drop = { id: string; zone: 'before' | 'inside' | 'after' } | null
 export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { current: string; onSearch: () => void; onMembers: () => void; onTrash: () => void; onSignOut: () => void }) {
   const pages = useWiki((s) => s.pages)
   const me = useWiki((s) => s.me)!
-  const shares = useWiki((s) => s.shares)
+  const hidden = useWiki((s) => s.hidden)
   const requests = useWiki((s) => s.requests)
   const edit = wiki.canEdit
   const tree = useMemo(() => buildTree(pages), [pages])
@@ -97,7 +97,7 @@ export function Sidebar({ current, onSearch, onMembers, onTrash, onSignOut }: { 
               onBlur={(e) => { setRenaming(null); void renamePage(n, e.target.value.trim()) }}
               onKeyDown={(e) => { if (e.nativeEvent.isComposing) return; if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') { e.currentTarget.value = n.title; e.currentTarget.blur() } }} />
           ) : (
-            <a href={pageHref(n.id)} draggable={false} aria-current={n.id === current ? 'page' : undefined} onDoubleClick={() => edit && setRenaming(n.id)}><Icon name={n.icon} /><span>{titleOf(n)}</span>{shares.includes(n.id) && <i className="shared-mark" role="img" aria-label="링크 공유 중" title="링크 공유 중"><Link2 size={14} /></i>}</a>
+            <a href={pageHref(n.id)} draggable={false} aria-current={n.id === current ? 'page' : undefined} onDoubleClick={() => edit && setRenaming(n.id)}><Icon name={n.icon} /><span>{titleOf(n)}</span>{hidden.includes(n.id) && <i className="lock-mark" role="img" aria-label="멤버만 보기" title="멤버만 보기"><Lock size={14} /></i>}</a>
           )}
           {edit && renaming !== n.id && (
             <span className="row-tools">

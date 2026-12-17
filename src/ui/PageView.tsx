@@ -1,5 +1,5 @@
 import type { Editor } from '@tiptap/core'
-import { Check, CircleAlert, CloudUpload, Ellipsis, History, Link2, Menu as MenuIcon, Plus, X } from 'lucide-react'
+import { Check, CircleAlert, CloudUpload, Ellipsis, History, Lock, Menu as MenuIcon, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PageEditor } from '../editor/Editor'
 import { Saver } from '../saver'
@@ -10,7 +10,7 @@ import { pageHref, savers, titleOf, useWiki, when, wiki } from '../wiki'
 import { MenuButton } from './common'
 import { HistoryPanel } from './History'
 import { Icon, ICONS } from './icons'
-import { ShareButton } from './Shared'
+import { ShareButton } from './Public'
 import { createPage, trashPage } from './Sidebar'
 
 export function PageView({ id, onMenu }: { id: string; onMenu: () => void }) {
@@ -62,7 +62,7 @@ function Loaded({ saver, onMenu }: { saver: Saver; onMenu: () => void }) {
   const pages = useWiki((s) => s.pages)
   const meta = pages.find((p) => p.id === id)
   const edit = wiki.canEdit && !meta?.trashed_at && !!meta
-  const shared = useWiki((s) => s.shares).includes(id)
+  const hidden = useWiki((s) => s.hidden).includes(id)
   const [history, setHistory] = useState(false)
   const editor = useRef<Editor | null>(null)
   const setEditor = useCallback((e: Editor | null) => { editor.current = e }, [])
@@ -85,8 +85,8 @@ function Loaded({ saver, onMenu }: { saver: Saver; onMenu: () => void }) {
         <MenuBtn onMenu={onMenu} />
         <nav className="crumb" aria-label="현재 위치">{ancestors(pages, id).map((p) => <span key={p.id}><a href={pageHref(p.id)}>{titleOf(p)}</a> / </span>)}<b>{titleOf(draft)}</b></nav>
         <SaveBadge saver={saver} edit={edit} />
-        {shared && <span className="badge share-badge" title="링크가 있는 사람은 로그인 없이 볼 수 있습니다"><Link2 size={14} /><span>링크 공유 중</span></span>}
-        {wiki.state.me?.role === 'owner' && !meta?.trashed_at && <ShareButton key={id} id={id} />}
+        {hidden && <span className="badge share-badge" title="로그인한 멤버만 볼 수 있습니다"><Lock size={14} /><span>멤버만 보기</span></span>}
+        {!meta?.trashed_at && <ShareButton key={id} id={id} />}
         <button type="button" className="icon-btn" aria-label="버전 기록" title="버전 기록" onClick={() => setHistory(true)}><History size={18} /></button>
         {edit && meta && (
           <MenuButton label="페이지 메뉴" icon={<Ellipsis size={18} />}>
